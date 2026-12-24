@@ -1,4 +1,4 @@
-# MiniSkydive 增强分支 R1：快速安装与体验
+# MiniSkydive 增强分支 R2：快速安装与体验
 
 [English](fork-quickstart.md) · [仓库首页](../README.zh-CN.md) · [发布页](https://github.com/malonginshanghai/MiniSkydive/releases)
 
@@ -6,9 +6,16 @@
 
 ## 1. 增强功能有哪些？
 
+**R2 · 本地算法提速（不增加模型调用）**
+
+- **工作流回放缓存**（`agent/workflow_cache.py`）：干净完成的任务会记录为工作流（归一化指令、起止画面 32×18 灰度指纹、有序动作链）。在画面一致时重复同一指令，毫秒级本地回放动作链，并用终点画面指纹校验；不匹配即失效并交回正常模型流程。删除、支付、提交、关闭等破坏性指令永不缓存、永不回放。缓存位于 `<runs_dir>/workflow_cache.json`（LRU 64 条），日志输出 `[REPLAY] HIT … llm_calls=0`。
+- **DeepSeek 无思考快速通道**（动作请求 `reasoning_effort: "none"`、反思 `minimal`）、**历史截图上限**（`max_history_images = 3`）、**确定性连续动作突发**、**`reflect_mode = "fast"`**，以及含 `prompt_cache=<hit>/<prompt>` 的 `[SPEED]` 日志。
+- 实际速度与模型兼容性取决于服务、网络和任务，不承诺固定倍率。
+
+**R1 已有**
+
 - **多虚拟光标**：1–8 个带标签的虚拟光标，共用一个真实鼠标；轮询调度将点击、输入、回车作为完整动作组执行。
 - **普通话优先**：本地语音识别增加音频预处理、中文指令词纠错。
-- **快速动作**：DeepSeek 官方端点的无思考请求、有上限的历史截图、确定性连续动作与快速验证。实际速度与模型兼容性取决于服务、网络和任务，不能把单次测试当作普遍性能承诺。
 - **代理兼容**：HTTPX 依赖补足 SOCKS 支持。
 
 ## 2. 中英文演示
@@ -33,7 +40,7 @@
 xcode-select --install   # 如果尚未安装命令行工具
 git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
-git switch --detach fork-v0.2.0-r1
+git switch --detach fork-v0.2.0-r2
 ./install.sh
 cp .env.example .env.local   # 首次配置；不要覆盖已有配置
 ./start_app.sh

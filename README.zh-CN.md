@@ -23,11 +23,12 @@
   </p>
 </div>
 
-## 本分支 · Malong R1
+## 本分支 · Malong R2
 
-**[下载本分支正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r1)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md)
+**[下载本分支 R2 正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r2)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md) | [版本说明](docs/fork-release-notes.md)
 
-- 本分支增强：1–8 个虚拟光标、普通话指令识别优化、DeepSeek 快速动作及截图窗口管理。
+- **R2 新增：本地算法提速（不增加模型调用）** —— 自学习**工作流回放缓存**（在画面一致时重复同一指令，毫秒级本地回放已记录的动作链，并用终点画面指纹校验；失败立即失效并回退正常模型流程），以及 DeepSeek 无思考快速通道、历史截图上限、连续多动作突发、`reflect_mode="fast"` 与 prompt-cache 可观测日志。详见下方[提速要点](#r2-提速要点本地算法--请求优化)。
+- R1 已含：1–8 个虚拟光标（轮询调度，点击/输入/回车原子执行）、普通话指令识别优化（音频预处理 + 指令词纠错）、SOCKS 代理支持。
 - [中英文离线交互演示](docs/fork-demo.html)（下载源码后用浏览器打开），或[运行实际解析器与调度器示例](examples/demo_cursors.py)。使用合成数据与记录执行器，不读取真实桌面、不测速。
 - 下方原始视频、论文、评测及安装包属于 **[上游 MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**。源码安装请克隆本仓库；上游安装包不等同本增强版本。完整保留上游 Apache-2.0 许可与署名。
 
@@ -256,6 +257,21 @@ cp .env.example .env.local
 点击悬浮栏上的画笔图标（或按 `⌥D`），即可开启 Metal 屏幕绘画、切换画笔与荧光笔、更改颜色、清除墨迹，或按需开启将回复同步到底部字幕条。显式 `caption` 指令始终通过底部字幕条呈现（macOS 26 使用液态玻璃效果，macOS 14–15 使用模糊背景），默认保留原有悬浮栏回复卡片交互。
 
 试试说「在屏幕上圈出这个按钮」来标注屏幕，或者说「在 Freeform 里画一个圆」来操作画板。说「清除画笔」即可清除屏幕标注。
+
+<br />
+
+## R2 提速要点（本地算法 + 请求优化）
+
+模型本身的延迟是固定的，因此本分支同时用**本地算法**减少所需的大模型往返次数：
+
+- **工作流回放缓存（`agent/workflow_cache.py`，零模型调用）**：每个干净完成的任务都会保存为一个紧凑工作流——归一化后的指令文本、起始与结束画面的灰度指纹（32×18，已遮罩菜单栏/悬浮条）、以及有序的鼠标/键盘动作链。当用户在画面一致时重复同一指令，动作链会在本地毫秒级回放；结束前用终点画面指纹与记录值校验，只有匹配才报告完成；若不匹配则当场失效，并从真实画面状态交回正常模型流程。删除、支付、提交、关闭等破坏性/不可逆指令永不缓存、永不回放。缓存位于 `<runs_dir>/workflow_cache.json`（LRU，最多 64 条），日志输出 `[REPLAY] HIT … llm_calls=0` / `[REPLAY] recorded …`。
+- **画面状态感知复用**：新截图与上一帧差异 < 1.5% 时复用旧帧，不重复上传 JPEG，保持前缀缓存命中率。
+- **流式动作执行**：模型仍在生成动作突发时即逐行解析并交给执行器，指针移动与生成重叠。
+- **投机提前动作**：`open_app` / `open_url` / 清除悬浮层等安全准备动作可在语音尚未结束时提前触发。
+- **DeepSeek 无思考快速通道**：访问 `api.deepseek.com` 时，动作请求使用顶层 `reasoning_effort: "none"`，反思默认 `minimal`；自建 vLLM/SGLang 仍走 `chat_template_kwargs`。
+- **历史截图窗口**（`[context] max_history_images = 3`）：每次请求只上传最新 3 张截图，旧图替换为文字占位，上传/预填延迟不再随会话增长。
+- **连续多动作突发 + `reflect_mode = "fast"`**：一次回合下发完整确定性动作链；仅当快速模型已看到最新截图且干净地以 `done` 结束时才跳过慢验证。
+- **可观测性**：`[SPEED]` 日志含 `ttft`、动作时间、回合墙钟时间与 `prompt_cache=<hit>/<prompt>`；`[agent]` 下可调 `workflow_cache_enabled` 及三个相似度阈值（默认 0.92 / 0.93 / 0.88）。
 
 <br />
 

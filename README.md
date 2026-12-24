@@ -23,11 +23,12 @@
   </p>
 </div>
 
-## This fork · Malong R1
+## This fork · Malong R2
 
-**[Download the fork release](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r1)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md)
+**[Download the fork release R2](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r2)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md) | [Release notes](docs/fork-release-notes.md)
 
-- Fork enhancements: 1–8 virtual cursors, Mandarin command recognition improvements, faster DeepSeek action requests and bounded screenshot history.
+- R2 additions: **local algorithmic speedups** with zero extra model calls — a self-learning **workflow replay cache** (repeating the same instruction on a visually identical screen replays the recorded action chain in milliseconds, verified by screen fingerprint), plus the **no-thinking DeepSeek fast lane**, **bounded history screenshots**, **multi-action bursts**, **`reflect_mode="fast"`** and **prompt-cache telemetry**. See [Speed Optimizations](#speed-optimizations) and [Local Algorithmic Speedups](#local-algorithmic-speedups) below.
+- Carried over from R1: 1–8 virtual cursors with round-robin gesture scheduling, Mandarin command recognition improvements (audio preprocessing + vocabulary correction), and SOCKS proxy support.
 - [Bilingual offline interactive demo](docs/fork-demo.html) (open after downloading the source) and [reproducible parser/scheduler demonstration](examples/demo_cursors.py). Synthetic data and recording executor only, no screen capture or latency measurement.
 - Original videos, paper, benchmark results and native installer links below belong to **[upstream MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**. Install this fork from its own source; upstream binaries do not imply fork enhancements. All upstream license and attribution are preserved.
 

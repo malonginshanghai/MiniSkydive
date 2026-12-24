@@ -1,4 +1,4 @@
-# MiniSkydive fork R1 — Start here
+# MiniSkydive fork R2 — Start here
 
 [简体中文](fork-quickstart.zh-CN.md) · [Repository](../README.md) · [Releases](https://github.com/malonginshanghai/MiniSkydive/releases)
 
@@ -6,9 +6,16 @@ This is the **malonginshanghai** community fork of [MiG-NJU/MiniSkydive](https:/
 
 ## 1. What is new in this fork?
 
+**R2 · local algorithmic speedups (zero extra model calls)**
+
+- **Workflow replay cache** (`agent/workflow_cache.py`): each cleanly completed task is stored as a workflow (normalized goal, 32×18 masked screen fingerprints of start/final frames, ordered action chain). Repeating the same instruction on a visually identical screen replays the chain locally in milliseconds; the final frame is fingerprint-verified, any mismatch invalidates the entry and falls back to the normal model loop. Destructive/irreversible goals are never cached or replayed. Cache: `<runs_dir>/workflow_cache.json` (LRU 64); logs `[REPLAY] HIT … llm_calls=0`.
+- **DeepSeek no-thinking fast lane** (`reasoning_effort: "none"` for actions, `minimal` for reflection), **bounded screenshot history** (`max_history_images = 3`), **deterministic multi-action bursts**, **`reflect_mode = "fast"`** and **`[SPEED]` telemetry** including `prompt_cache=<hit>/<prompt>`.
+- Actual speed and model compatibility depend on the provider and workload; no fixed multiplier is promised.
+
+**Carried over from R1**
+
 - Up to eight labeled virtual cursors on one physical pointer; round-robin scheduling keeps click/type/Return gestures together.
 - Mandarin-first local speech recognition, audio preprocessing and command-vocabulary corrections.
-- Fast-action no-thinking requests on the official DeepSeek endpoint; bounded screenshot history, deterministic action bursts and a fast final verification path. These are implementation changes; actual speed and model compatibility depend on the provider and workload.
 - SOCKS proxy support in HTTPX dependencies.
 
 ## 2. Watch or try the demo
@@ -33,7 +40,7 @@ Prerequisites: Git, Xcode Command Line Tools, Python 3.11+ (or uv), Internet for
 xcode-select --install   # only if Command Line Tools is missing
 git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
-git switch --detach fork-v0.2.0-r1
+git switch --detach fork-v0.2.0-r2
 ./install.sh
 cp .env.example .env.local   # first setup only; don't overwrite an existing configuration
 ./start_app.sh
