@@ -23,6 +23,14 @@
   </p>
 </div>
 
+## 本分支 · Malong R1
+
+**[下载本分支正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r1)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md)
+
+- 本分支增强：1–8 个虚拟光标、普通话指令识别优化、DeepSeek 快速动作及截图窗口管理。
+- [中英文离线交互演示](docs/fork-demo.html)（下载源码后用浏览器打开），或[运行实际解析器与调度器示例](examples/demo_cursors.py)。使用合成数据与记录执行器，不读取真实桌面、不测速。
+- 下方原始视频、论文、评测及安装包属于 **[上游 MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**。源码安装请克隆本仓库；上游安装包不等同本增强版本。完整保留上游 Apache-2.0 许可与署名。
+
 <p align="center">
   [<a href="https://miniskydive.github.io">🌐 项目主页</a>] &nbsp;|&nbsp; [<a href="https://arxiv.org/pdf/2612.35593">📄 论文 (arXiv)</a>] &nbsp;|&nbsp; [<a href="skydive-arena/README.zh-CN.md">🏟️ Skydive-Arena 评测基准</a>]
   <br />
@@ -207,7 +215,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
 </table>
 </div>
 
-**方式一 · 直接下载桌面端安装包（macOS `.dmg` / Windows `.exe` / Linux `.run`）**
+**方式一 · 上游原版桌面端安装包（macOS `.dmg` / Windows `.exe` / Linux `.run`）**
 
 - **macOS 14+（Apple Silicon 与 Intel）**：下载 [**`MiniSkydive-macOS-arm64.dmg`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-macOS-arm64.dmg)（Apple 芯片）或 [**`MiniSkydive-macOS-x86_64.dmg`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-macOS-x86_64.dmg)（Intel 芯片），将 `MiniSkydive.app` 拖入 **应用程序（Applications）** 打开，在 **Settings → API &amp; Model** 中配置模型即可（语音识别默认内置本地 `SenseVoice-Small int8`）。
 - **Windows 10/11 (x64)**：下载 [**`MiniSkydive-Windows-x64-Setup.exe`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-Windows-x64-Setup.exe)（或免安装绿色包 [`.zip`](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-Windows-x64.zip)）双击安装启动，点击底部悬浮栏 **`⚙`** 即可一键切换 **HTTP VLM / OpenAI Realtime / Gemini Live**、填入 API Key 并开关**虚拟 AI 鼠标**（详见 [Windows 指南](docs/windows.zh-CN.md)）。
@@ -218,7 +226,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
 **环境要求：** macOS 14+（支持 Apple Silicon 与 Intel）、Xcode Command Line Tools（`xcode-select --install`）、Python 3.11+（或 `uv`），以及任意**支持视觉输入**的 OpenAI 兼容大模型 API。
 
 ```bash
-git clone https://github.com/MiG-NJU/MiniSkydive.git
+git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
 
 # 1. 一键安装依赖并编译原生 macOS 应用
