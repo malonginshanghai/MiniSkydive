@@ -187,10 +187,14 @@ class AgentConfig:
     think_frame_interval_ms: int = 180
     watch_max_edge: int = 1470
     jpeg_quality: int = 65
-    # Streaming partial-speech speculative early execution
+    # Streaming partial-speech speculative early execution.
+    # Token-saving gates: a speculative LLM call is only spent when the partial is long enough AND
+    # carries an actionable cue (open/click/type/fill/...). Non-actionable fragments are handled
+    # once at final speech instead of paying an extra full-context model round-trip per fragment.
     early_action_on_partial: bool = True
-    early_action_min_chars: int = 3
-    early_action_max_per_utterance: int = 5
+    early_action_min_chars: int = 8
+    early_action_max_per_utterance: int = 3
+    early_action_cue_gate: bool = True
     # Slow-model memory recall & controlled bash tool loop
     allow_slow_bash: bool = True
     slow_bash_timeout_s: float = 30.0

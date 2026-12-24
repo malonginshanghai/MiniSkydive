@@ -194,6 +194,21 @@ class UnifiedDualModeLLM:
         u = (self.cfg.base_url or "").strip().lower()
         return "api.deepseek.com" in u
 
+    def uses_remote_prefix_cache(self) -> bool:
+        """True when the provider keeps its own server-side prompt-prefix cache.
+
+        Such endpoints (official DeepSeek / OpenAI / Gemini, OpenCode) cache repeated prefixes
+        automatically on each real request, so the local-KV warm-up `prefill` request only
+        bills a full uncached prompt for no latency benefit — token savings skip it there.
+        """
+        u = (self.cfg.base_url or "").strip().lower()
+        return (
+            self._is_deepseek_cloud()
+            or self._is_opencode_endpoint()
+            or "api.openai.com" in u
+            or "generativelanguage.googleapis.com" in u
+        )
+
     def _supports_template_kwargs(self) -> bool:
         d = (self.cfg.dialect or "").strip().lower()
         u = (self.cfg.base_url or "").strip().lower()

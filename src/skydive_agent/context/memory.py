@@ -93,6 +93,11 @@ class SharedKVCacheMemory32K:
         self._archived_lines: list[str] = []
         self._last_reported_prompt_tokens: int | None = None
         self._last_cached_tokens: int | None = None
+        # Cumulative provider-billed token accounting (never reset by window clear).
+        self._usage_calls: int = 0
+        self._usage_prompt: int = 0
+        self._usage_cached: int = 0
+        self._usage_completion: int = 0
 
     @property
     def effective_max_tokens(self) -> int:
@@ -145,13 +150,35 @@ class SharedKVCacheMemory32K:
         if not isinstance(usage, dict):
             return
         pt = usage.get("prompt_tokens")
-        if isinstance(pt, int) and pt > 0:
-            self._last_reported_prompt_tokens = pt
+        cached_this: int | None = None
         details = usage.get("prompt_tokens_details")
         if isinstance(details, dict) and isinstance(details.get("cached_tokens"), int):
-            self._last_cached_tokens = details["cached_tokens"]
+            cached_this = details["cached_tokens"]
         elif isinstance(usage.get("prompt_cache_hit_tokens"), int):
-            self._last_cached_tokens = usage["prompt_cache_hit_tokens"]
+            cached_this = usage["prompt_cache_hit_tokens"]
+        ct = usage.get("completion_tokens")
+        if isinstance(pt, int) and pt > 0:
+            self._last_reported_prompt_tokens = pt
+        if cached_this is not None:
+            self._last_cached_tokens = cached_this
+        if isinstance(pt, int) or isinstance(ct, int):
+            self._usage_calls += 1
+            if isinstance(pt, int):
+                self._usage_prompt += max(0, pt)
+            if cached_this:
+                self._usage_cached += cached_this
+            if isinstance(ct, int):
+                self._usage_completion += max(0, ct)
+
+    def usage_totals(self) -> dict[str, int]:
+        """Cumulative provider-billed token counters since process start."""
+        return {
+            "calls": self._usage_calls,
+            "prompt": self._usage_prompt,
+            "cached": self._usage_cached,
+            "uncached": max(0, self._usage_prompt - self._usage_cached),
+            "completion": self._usage_completion,
+        }
 
     def _turn_tokens(self, turn: MemoryTurn) -> int:
         tok = estimate_text_tokens(turn.text)

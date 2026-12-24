@@ -890,6 +890,12 @@ class SkyDiveRuntime:
             return
         if not hasattr(self.llm, "prefill_cache"):
             return
+        uses_remote = getattr(self.llm, "uses_remote_prefix_cache", None)
+        if callable(uses_remote) and uses_remote():
+            # Cloud providers cache prompt prefixes automatically on the next real request;
+            # a local-KV warm-up request would only add one full uncached prompt to the bill.
+            self.memory.mark_prefilled(0.0)
+            return
         if self._prefill_task is not None and not self._prefill_task.done():
             return
 
@@ -1053,6 +1059,7 @@ class SkyDiveRuntime:
     ) -> dict[str, Any]:
         # Short utterances often reach final ASR without an intermediate partial.
         # Use the same clear grammar without needing a frame or model request.
+        usage_before = self.memory.usage_totals()
         instant_clear = None if proactive_watch or early_partial else match_instant_clear(goal)
         if not instant_clear and not self._server_len_checked:
             self._server_len_checked = True
@@ -2100,6 +2107,18 @@ class SkyDiveRuntime:
                             )
                     except Exception as exc:
                         print(f"[REPLAY] record failed: {exc}", flush=True)
+
+            usage_now = self.memory.usage_totals()
+            usage_delta = {k: usage_now[k] - usage_before.get(k, 0) for k in ("calls", "prompt", "cached", "uncached", "completion")}
+            if usage_delta["calls"] > 0:
+                hit_pct = (100.0 * usage_delta["cached"] / usage_delta["prompt"]) if usage_delta["prompt"] else 0.0
+                usage_kind = "watch" if proactive_watch else ("partial" if early_partial else "action")
+                print(
+                    f"[USAGE] task={usage_kind} steps={step} llm_calls={usage_delta['calls']} "
+                    f"prompt={usage_delta['prompt']} cached={usage_delta['cached']}({hit_pct:.0f}%) "
+                    f"uncached={usage_delta['uncached']} out={usage_delta['completion']}",
+                    flush=True,
+                )
 
             result = {
                 "status": final_status,

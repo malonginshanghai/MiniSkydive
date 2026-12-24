@@ -74,6 +74,57 @@ def _is_incomplete_partial_prefix(text: str) -> bool:
     return compact in _INCOMPLETE_PARTIAL_PREFIXES
 
 
+# Actionable-intent cues for speculative partial-speech LLM calls (token gate).
+# A mid-sentence fragment is only worth an extra full-context model round-trip when it
+# already carries a command verb, not when it is chatter, a question, or an ASR stub.
+_EARLY_ACTION_CUE_RE = re.compile(
+    r"打开|开一下|新建|创建|插入|添加|增加|点击|点一下|点开|双击|输入|填写|填入|填上|填|录入|粘贴|复制|"
+    r"保存|关闭|退出|删除|清空|搜索|查找|查一下|查看|看一下|找一下|滚动|滑动|拖动|拖到|选择|选中|勾选|"
+    r"切换|播放|暂停|停止|继续|放大|缩小|截图|截屏|标注|圈出|圈一下|发送|提交|上传|下载|安装|启动|运行|"
+    r"设置|调整|整理|排序|筛选|求和|计算|算一下|相加|相乘|统计|汇总|重命名|替换|刷新|登录|访问|写一下|写上|"
+    r"改成|修改|"
+    r"open|click|type|press|save|close|search|scroll|drag|select|copy|paste|delete|create|fill|enter|submit|"
+    r"play|pause|stop|start|switch|zoom|sort|filter|sum|calculate|insert|write|find",
+    re.I,
+)
+
+
+def _is_actionable_partial_for_speculation(text: str) -> bool:
+    """True when a partial utterance already contains an actionable command cue."""
+    return bool(_EARLY_ACTION_CUE_RE.search(text or ""))
+
+
+def _should_speculate_partial(
+    cfg_a: Any,
+    partial: str,
+    *,
+    cleaned_len: int,
+    attempt_count: int,
+    last_partial_len: int,
+    acted_count: int,
+) -> bool:
+    """Token gate for speculative mid-speech LLM calls.
+
+    Skipping a fragment costs nothing in accuracy: the finalized utterance is still processed
+    normally once speech ends. It only avoids paying an extra full-context model round-trip
+    for chatter/questions/short ASR stubs that almost always ended as `noop`.
+    """
+    if not getattr(cfg_a, "early_action_on_partial", True):
+        return False
+    if _is_incomplete_partial_prefix(partial):
+        return False
+    if getattr(cfg_a, "early_action_cue_gate", True) and not _is_actionable_partial_for_speculation(partial):
+        return False
+    min_chars = max(cfg_a.early_action_min_chars, 5 if attempt_count == 0 else cfg_a.early_action_min_chars)
+    if cleaned_len < min_chars:
+        return False
+    if acted_count >= cfg_a.early_action_max_per_utterance:
+        return False
+    if attempt_count != 0 and (cleaned_len - last_partial_len) < 4:
+        return False
+    return True
+
+
 def resample_pcm16(pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
     """Fast linear PCM16 mono resampler (e.g. 24 kHz App mic -> 16 kHz Silero VAD)."""
     if src_rate == dst_rate or len(pcm) < 4:
@@ -582,6 +633,7 @@ class SkydiveAppSession:
         self._early_attempt_count: int = 0
         self._last_early_partial_len: int = 0
         self._last_watch_at: float = 0.0
+        self._watch_last_seq: int = 0
         self._consecutive_watch_noops: int = 0
         self._last_bg_archive_at: float = 0.0
         self._last_live_frame_push_at: float = 0.0
@@ -1097,16 +1149,15 @@ class SkydiveAppSession:
                 cleaned_len = len(partial.strip("。，！？,.!?…~～、 "))
                 cfg_a = self.runtime.cfg.agent
                 has_instant = match_instant_partial_prep(partial, target=self._resolved_target()) is not None
-                if (
-                    cfg_a.early_action_on_partial
-                    and (
-                        has_instant
-                        or (
-                            not _is_incomplete_partial_prefix(partial)
-                            and cleaned_len >= max(cfg_a.early_action_min_chars, 5 if self._early_attempt_count == 0 else cfg_a.early_action_min_chars)
-                            and self._early_acted_count < cfg_a.early_action_max_per_utterance
-                            and (self._early_attempt_count == 0 or (cleaned_len - self._last_early_partial_len) >= 4)
-                        )
+                if cfg_a.early_action_on_partial and (
+                    has_instant
+                    or _should_speculate_partial(
+                        cfg_a,
+                        partial,
+                        cleaned_len=cleaned_len,
+                        attempt_count=self._early_attempt_count,
+                        last_partial_len=self._last_early_partial_len,
+                        acted_count=self._early_acted_count,
                     )
                 ):
                     self._early_attempt_count += 1
@@ -1471,11 +1522,20 @@ class SkydiveAppSession:
         # Idle proactive screen watch: keep quiet unless Live is ON and change exceeds idle threshold.
         if not ag.proactive_screen_watch or not self.live_on or self._watch_paused_by_escape:
             return
+        # Stream (re)connect baseline: the first frame of a capture stream (seq<=1, or a stream whose
+        # seq jumped backwards after reconnect) always reports ~100% change against "no previous frame".
+        # That is not a user-visible change, so never spend a proactive-watch LLM call on it.
+        meta_seq = meta.get("seq")
+        if type(meta_seq) is int:
+            if meta_seq <= 1 or (self._watch_last_seq > 1 and meta_seq < self._watch_last_seq):
+                self._watch_last_seq = meta_seq
+                return
+            self._watch_last_seq = meta_seq
         # Adaptive idle backoff: stay at full 0.6s/3% responsiveness whenever user recently spoke/typed
-        # or live narration is active (`_consecutive_watch_noops < 3`). After repeated idle `noop`s during
-        # normal browsing, throttle and then switch to silent zero-LLM HistoryStore archiving so context
+        # or live narration is active (`_consecutive_watch_noops < 3`). After 3 idle `noop`s during
+        # normal browsing, throttle; after 4, switch to silent zero-LLM HistoryStore archiving so context
         # never bloats to 70K+ tokens while Computer Memory (`recall_history`) retains 100% app history.
-        if self._consecutive_watch_noops >= 6:
+        if self._consecutive_watch_noops >= 4:
             if ratio >= 0.18 and (now - self._last_bg_archive_at) >= 5.0:
                 self._last_bg_archive_at = now
                 compact = SkyDiveRuntime._downscale_frame(watch_frame, ag.watch_max_edge)

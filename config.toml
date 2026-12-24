@@ -90,9 +90,11 @@ think_frame_interval_ms = 220
 watch_max_edge = 1280
 jpeg_quality = 55
 # Streaming partial-speech speculative early action (start safe prep before user finishes speaking)
+# Token-saving gates: only long, action-cue partials (open/click/fill/...) spend a speculative LLM call.
 early_action_on_partial = true
-early_action_min_chars = 3
-early_action_max_per_utterance = 5
+early_action_min_chars = 8
+early_action_max_per_utterance = 3
+early_action_cue_gate = true
 # Slow-model memory interval recall & controlled bash tool
 allow_slow_bash = true
 slow_bash_timeout_s = 30.0
