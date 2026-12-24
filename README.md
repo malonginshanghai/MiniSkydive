@@ -23,6 +23,14 @@
   </p>
 </div>
 
+## This fork · Malong R1
+
+**[Download the fork release](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r1)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md)
+
+- Fork enhancements: 1–8 virtual cursors, Mandarin command recognition improvements, faster DeepSeek action requests and bounded screenshot history.
+- [Bilingual offline interactive demo](docs/fork-demo.html) (open after downloading the source) and [reproducible parser/scheduler demonstration](examples/demo_cursors.py). Synthetic data and recording executor only, no screen capture or latency measurement.
+- Original videos, paper, benchmark results and native installer links below belong to **[upstream MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**. Install this fork from its own source; upstream binaries do not imply fork enhancements. All upstream license and attribution are preserved.
+
 <p align="center">
   [<a href="https://miniskydive.github.io">🌐 Project Homepage</a>] &nbsp;|&nbsp; [<a href="https://arxiv.org/pdf/2612.35593">📄 Paper (arXiv)</a>] &nbsp;|&nbsp; [<a href="skydive-arena">🏟️ Skydive-Arena Benchmark</a>]
   <br />
@@ -207,7 +215,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
 </table>
 </div>
 
-**Option 1 · Native App Installers (macOS `.dmg`, Windows `.exe`, Linux `.run`)**
+**Option 1 · Upstream Native App Installers (macOS `.dmg`, Windows `.exe`, Linux `.run`)**
 
 - **macOS 14+ (Apple Silicon &amp; Intel)**: Download [**`MiniSkydive-macOS-arm64.dmg`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-macOS-arm64.dmg) (Apple Silicon) or [**`MiniSkydive-macOS-x86_64.dmg`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-macOS-x86_64.dmg) (Intel), drag `MiniSkydive.app` into **Applications**, launch it, and configure your model in **Settings → API &amp; Model** (local `SenseVoice-Small int8` ASR runs out of the box).
 - **Windows 10/11 (x64)**: Download [**`MiniSkydive-Windows-x64-Setup.exe`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-Windows-x64-Setup.exe) (or portable [`.zip`](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-Windows-x64.zip)), double-click to install &amp; launch, then click **`⚙`** on the Floating Bar to pick **HTTP VLM / OpenAI Realtime / Gemini Live**, enter your API Key, and toggle **Virtual AI Cursor** (see [Windows Guide](docs/windows.md)).
@@ -218,7 +226,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
 **Requirements:** macOS 14+ (Apple Silicon or Intel), Xcode Command Line Tools (`xcode-select --install`), Python 3.11+ (or `uv`), and any OpenAI-compatible **vision-capable** LLM API.
 
 ```bash
-git clone https://github.com/MiG-NJU/MiniSkydive.git
+git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
 
 # 1. Install dependencies & build the native macOS app
