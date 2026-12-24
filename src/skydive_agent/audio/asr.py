@@ -20,6 +20,7 @@ import numpy as np
 
 from ..config import ASRConfig
 from .asr_correction import correct_asr_text
+from .asr_lexicon import get_lexicon
 
 _SENSEVOICE_FILES = ("tokens.txt", "model.int8.onnx")
 _SENSEVOICE_MIRRORS = (
@@ -128,6 +129,7 @@ class LocalSenseVoiceASR:
         self._recognizer: Any = None
         self._lock = threading.Lock()
         self._model_dir: Path | None = None
+        self._lexicon = get_lexicon(getattr(cfg, "lexicon_path", ""))
 
     def _ensure_loaded_sync(self) -> Any:
         if self._recognizer is not None:
@@ -206,7 +208,7 @@ class LocalSenseVoiceASR:
             stream.accept_waveform(rate, samples)
             rec.decode_stream(stream)
             raw = str(stream.result.text or "").strip()
-        return correct_asr_text(raw)
+        return correct_asr_text(raw, lexicon=self._lexicon)
 
     async def prewarm(self) -> None:
         await asyncio.to_thread(self._ensure_loaded_sync)
@@ -226,6 +228,7 @@ class HttpFastASR:
         self.name = f"http:{cfg.model}"
         self._owns = http_client is None
         self._client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=5.0))
+        self._lexicon = get_lexicon(getattr(cfg, "lexicon_path", ""))
 
     async def transcribe(self, pcm: bytes, rate: int) -> ASREvent:
         t0 = time.perf_counter()
@@ -249,7 +252,7 @@ class HttpFastASR:
             text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else str(payload).strip()
         except Exception:
             text = resp.text.strip()
-        return ASREvent(text=correct_asr_text(text), is_final=True, elapsed_ms=elapsed_ms)
+        return ASREvent(text=correct_asr_text(text, lexicon=self._lexicon), is_final=True, elapsed_ms=elapsed_ms)
 
     async def aclose(self) -> None:
         if self._owns:
@@ -267,6 +270,7 @@ class WebSocketStreamingASR:
         self.cfg = cfg
         self.name = f"ws:{cfg.model}"
         self._connect = connect
+        self._lexicon = get_lexicon(getattr(cfg, "lexicon_path", ""))
 
     def _ws_url(self, rate: int) -> str:
         url = self.cfg.endpoint
@@ -303,6 +307,7 @@ class WebSocketStreamingASR:
                 if not text:
                     continue
                 is_final = bool(msg.get("is_final") or msg.get("final") or msg.get("type") == "final")
+                text = correct_asr_text(text, lexicon=self._lexicon)
                 yield ASREvent(text=text, is_final=is_final, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
             await send_task
         finally:

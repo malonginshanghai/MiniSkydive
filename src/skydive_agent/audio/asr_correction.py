@@ -8,6 +8,7 @@ list of known homophone confusions for command words.
 from __future__ import annotations
 
 import re
+from typing import Any
 
 # Remove spaces that speech tokens sometimes leave between Chinese characters.
 _CJK = r"\u4e00-\u9fff"
@@ -46,6 +47,7 @@ _GUARDED: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("工作标", "工作表", ("准", "题", "志", "语", "识", "签", "明", "记", "本", "记")),
     ("工作布", "工作簿", ()),
     ("工作薄", "工作簿", ()),
+    ("工作部", "工作簿", ("门", "分", "件", "首")),
     ("单元各", "单元格", ()),
     ("流览器", "浏览器", ()),
     ("浏览起", "浏览器", ()),
@@ -94,8 +96,18 @@ def _fix_confusions(text: str) -> str:
     return text
 
 
-def correct_asr_text(text: str) -> str:
-    """Apply conservative command-domain corrections to raw ASR output."""
+def correct_asr_text(
+    text: str,
+    *,
+    lexicon: Any = None,
+    hints: list[str] | None = None,
+) -> str:
+    """Apply conservative command-domain corrections to raw ASR output.
+
+    When `lexicon` (an `AsrLexicon`) is supplied, also repairs near-homophone
+    personal names (桑总 -> 商总 / 张总), learns spoken clarifications such as
+    "桑树的桑", and strips that meta tail before the command reaches the planner.
+    """
     if not text:
         return text
     t = _CJK_SPACE_RE.sub("", text.strip())
@@ -107,6 +119,11 @@ def correct_asr_text(text: str) -> str:
             flags=re.IGNORECASE,
         )
     t = _fix_confusions(t)
+    if lexicon is not None:
+        from .asr_lexicon import apply_lexicon_correction, learn_clarification
+
+        t = learn_clarification(t, lexicon)
+        t = apply_lexicon_correction(t, lexicon, hints=hints)
     # Drop dangling separators commonly hallucinated at utterance edges.
     t = t.strip(" \t\r\n,，。.;；、")
     return t

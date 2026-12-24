@@ -71,6 +71,10 @@ def main(argv: list[str] | None = None) -> None:
     m.add_argument("--fast", action="store_true")
     m.add_argument("--list-devices", action="store_true")
 
+    lx = sub.add_parser("lexicon", help="Manage spoken-name ASR lexicon (e.g. 桑总 张总)")
+    lx.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove"])
+    lx.add_argument("terms", nargs="*")
+
     sm = sub.add_parser("smoke", help="Run a live end-to-end smoke test against the configured OpenAI-compatible Vision LLM server")
     sm.add_argument("--config", default="config.toml")
     sm.add_argument("--text", default="Click the Search Box and type hello world")
@@ -149,6 +153,21 @@ def main(argv: list[str] | None = None) -> None:
             return
         dev = int(args.device) if args.device and args.device.isdigit() else args.device
         asyncio.run(run_voice_client(args.url, wav_path=args.wav, device=dev, realtime=not args.fast))
+        return
+
+    if args.cmd == "lexicon":
+        from .audio.asr_lexicon import get_default_lexicon
+
+        lex = get_default_lexicon()
+        if args.action == "add":
+            for term in args.terms:
+                print(("added: " if lex.add(term, source="manual") else "ignored: ") + term)
+        elif args.action == "remove":
+            for term in args.terms:
+                print(("removed: " if lex.remove(term) else "not found: ") + term)
+        print(f"lexicon ({lex.path}):")
+        for term in lex.terms():
+            print(f"  {term}")
         return
 
     if args.cmd == "smoke":

@@ -39,6 +39,7 @@ from ..actions.executor import (
 from ..actions.multi_cursor import CoordinatedExecutor
 from ..actions.parser import match_instant_clear, match_instant_partial_prep
 from ..agent.runtime import SkyDiveRuntime, _OVERLAY_VERBS
+from ..audio.asr_lexicon import get_lexicon, reconsider_asr_text
 from ..context.history_store import HistoryStore
 from ..llm.realtime_bridge import RealtimeSessionBridge, resolve_realtime_provider
 from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
@@ -629,6 +630,7 @@ class SkydiveAppSession:
         self._early_dispatch_tasks: set[asyncio.Task[Any]] = set()
         self._partial_asr_task: asyncio.Task[Any] | None = None
         self._last_partial_text: str = ""
+        self._utterance_partials: list[str] = []
         self._early_acted_count: int = 0
         self._early_attempt_count: int = 0
         self._last_early_partial_len: int = 0
@@ -1143,6 +1145,10 @@ class SkydiveAppSession:
                 if not partial or _is_voice_filler(partial) or partial == self._last_partial_text:
                     return
                 self._last_partial_text = partial
+                if not self._utterance_partials or self._utterance_partials[-1] != partial:
+                    self._utterance_partials.append(partial)
+                    if len(self._utterance_partials) > 16:
+                        del self._utterance_partials[:4]
                 print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms -> {partial!r}", flush=True)
                 await self.emit("live.transcript", role="user", text=partial, final=False)
 
@@ -1201,6 +1207,17 @@ class SkydiveAppSession:
                 if cancel_gen != self._speech_cancel_gen:
                     return
                 transcript = asr_ev.text.strip()
+                reconsidered = reconsider_asr_text(
+                    transcript,
+                    self._utterance_partials,
+                    get_lexicon(getattr(self.runtime.cfg.asr, "lexicon_path", "")),
+                )
+                if reconsidered != transcript:
+                    print(
+                        f"[ASR LEXICON] {transcript!r} -> {reconsidered!r} (partials: {self._utterance_partials[-3:]!r})",
+                        flush=True,
+                    )
+                    transcript = reconsidered
                 print(f"[ASR] {asr_ev.elapsed_ms:.0f}ms -> {transcript!r}", flush=True)
                 if transcript and not _is_voice_filler(transcript):
                     self._pending_asr_elapsed_ms = float(asr_ev.elapsed_ms)
@@ -1281,6 +1298,7 @@ class SkydiveAppSession:
                     if ev.kind == "speech_start":
                         self._utterance_gen += 1
                         self._last_partial_text = ""
+                        self._utterance_partials = []
                         self._early_acted_count = 0
                         self._early_attempt_count = 0
                         self._last_early_partial_len = 0

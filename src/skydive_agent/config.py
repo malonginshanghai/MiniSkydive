@@ -136,6 +136,7 @@ class ASRConfig:
     api_key_cleared: bool = False
     language: str = "zh"
     timeout_s: float = 15.0
+    lexicon_path: str = ""  # empty -> per-user Application Support/asr_lexicon.json
 
     def api_key(self) -> str | None:
         if self.api_key_cleared:
