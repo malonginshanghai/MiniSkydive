@@ -93,7 +93,7 @@ class PostActionReflector:
 
         frame_note = (
             f"Post-action screenshot seq={post_action_frame.seq} ({post_action_frame.width}x{post_action_frame.height} px; "
-            f"use pixel coordinates X in 0..{post_action_frame.width}, Y in 0..{post_action_frame.height}) "
+            f"use pixel coordinates X in 0..{post_action_frame.width - 1}, Y in 0..{post_action_frame.height - 1}) "
             f"captured at {post_action_frame.ts_str} (saved in {history_path})."
             if post_action_frame is not None
             else f"No new screenshot attached (full history archived in {history_path})."

@@ -16,6 +16,18 @@ def format_ts(ts: float | None = None) -> str:
 
 
 @dataclass(frozen=True)
+class ScreenRegion:
+    label: str
+    role: str
+    source: str
+    x: int
+    y: int
+    enabled: bool
+    selected: bool
+    focused: bool
+
+
+@dataclass(frozen=True)
 class ScreenFrame:
     """One captured desktop screenshot with exact timestamp and optional persisted path."""
 
@@ -26,6 +38,10 @@ class ScreenFrame:
     ts: float = field(default_factory=time.time)
     mime_type: str = "image/jpeg"
     saved_path: str | None = None
+    display_id: int | None = None
+    front_app: str | None = None  # Local focus evidence only. Never included in image payloads.
+    front_window: str | None = None  # Opaque local window id and geometry.
+    regions: tuple[ScreenRegion, ...] = ()
 
     @property
     def ts_str(self) -> str:
@@ -92,7 +108,9 @@ class EngineEvent:
         "frame.captured",
         "input.accepted",
         "task.started",
+        "tiles.progress",
         "action.emit",
+        "action.deferred",
         "action.result",
         "cursor.move",
         "cursors.updated",

@@ -1,12 +1,12 @@
-# MiniSkydive 手机端使用指南（独立 `.apk` 安装包 & ADB 控屏）
+# DragonDive 手机端使用指南（独立 `.apk` 安装包 & ADB 控屏）
 
-MiniSkydive 提供两种安卓手机实时语音控屏方式，均支持**离线语音识别、屏幕画笔圈选与随时开口打断**：
+DragonDive 提供两种安卓手机实时语音控屏方式，均支持**离线语音识别、屏幕画笔圈选与随时开口打断**：
 
 ## 方式一 · 手机直接安装独立 App（`.apk`，无需电脑与 ADB）
 
 1. 在安卓手机（Android 11+，`arm64-v8a`）上直接下载并安装 [**`MiniSkydive-Android.apk`**](https://github.com/MiG-NJU/MiniSkydive/releases/latest/download/MiniSkydive-Android.apk)。
-2. 打开 **MiniSkydive**，按界面引导开启 3 项权限：
-   - **无障碍控屏服务**（*MiniSkydive 实时语音控屏*）—— Android 13+ 若无障碍开关置灰，点击界面上的快捷按钮进入 **应用信息 → 右上角 `⋮` → 允许受限设置** 即可开启；
+2. 打开 **DragonDive**，按界面引导开启 3 项权限：
+   - **无障碍控屏服务**（*DragonDive 实时语音控屏*）—— Android 13+ 若无障碍开关置灰，点击界面上的快捷按钮进入 **应用信息 → 右上角 `⋮` → 允许受限设置** 即可开启；
    - **悬浮窗权限**（用于展示底部悬浮语音胶囊与屏幕画笔标注）；
    - **麦克风权限**（APK 已内置离线 `SenseVoice-Small int8` + `Silero VAD` 语音引擎，**免配 ASR Key、零联网下载、华为/小米/OPPO/vivo 等机型开箱即用**）。
 3. 填入任意 OpenAI 兼容**视觉大模型**的 Base URL、Model ID 与 API Key（每个输入框旁均配有一键 **粘贴** 按钮），点击 **保存配置并启动悬浮胶囊**，回到桌面直接说话即可操作手机。

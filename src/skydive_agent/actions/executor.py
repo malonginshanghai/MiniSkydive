@@ -534,7 +534,7 @@ class MacOSExecutor:
         import Quartz
 
         # For non-ASCII (Chinese/emoji) or multi-line text, clipboard paste + restore is universally reliable
-        if (not text.isascii()) or ("\n" in text) or len(text) > 48:
+        if (not text.isascii()) or ("\n" in text) or ("\t" in text) or len(text) > 48:
             old_clip: bytes | None = None
             try:
                 old_clip = subprocess.check_output(["pbpaste"], timeout=1.5)

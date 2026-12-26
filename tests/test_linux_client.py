@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from linux.miniskydive_linux import MiniSkydiveLinuxClient, _HeadlessLinuxTkStub
+from linux.dragondive_linux import DragonDiveLinuxClient, _HeadlessLinuxTkStub
 from skydive_agent.actions.executor import make_platform_executor, normalize_device_target
 from skydive_agent.actions.linux_executor import LinuxExecutor, coords_to_linux_screen, normalize_linux_keys
 from skydive_agent.actions.parser import parse_action_line
@@ -41,7 +41,7 @@ from skydive_agent.context.history_store import HistoryStore
 from skydive_agent.llm.client import LLMCallResult, UnifiedDualModeLLM
 from skydive_agent.llm.realtime_bridge import build_realtime_endpoint, resolve_realtime_provider, resolve_ws_proxy
 from skydive_agent.types import ScreenFrame
-from windows.miniskydive_win import MiniSkydiveWindowsClient, _HeadlessTkStub
+from windows.dragondive_win import DragonDiveWindowsClient, _HeadlessTkStub
 
 
 def _make_jpeg(w: int = 800, h: int = 500, color: tuple[int, int, int] = (24, 36, 52)) -> bytes:
@@ -117,7 +117,7 @@ def test_linux_target_executor_verbs_and_companion_ui(monkeypatch):
     assert any("xdg-open https://example.com" in s for s in flat_argvs)
 
     # Linux Companion UI state sync + Virtual Agent Cursor glide & auto-hide
-    lc = MiniSkydiveLinuxClient(
+    lc = DragonDiveLinuxClient(
         "ws://127.0.0.1:8790/v1/session",
         tk_module=_HeadlessLinuxTkStub,
         owns_backend=False,
@@ -565,7 +565,7 @@ def test_virtual_cursor_toggle_and_windows_overlay_cleanup(tmp_path):
             assert saw_cursor_off is False
 
     # Windows client Virtual Agent Cursor smooth multi-frame glide + automatic TTL cleanup
-    wc = MiniSkydiveWindowsClient("ws://127.0.0.1:8790/v1/session", tk_module=_HeadlessTkStub, virtual_cursor=True)
+    wc = DragonDiveWindowsClient("ws://127.0.0.1:8790/v1/session", tk_module=_HeadlessTkStub, virtual_cursor=True)
     start_pos = wc._cursor_pos
     wc.ui_queue.put(("cursor", (320, 200, "click")))
     wc._ui_tick()
@@ -593,7 +593,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from linux.miniskydive_linux import MiniSkydiveLinuxClient
+from linux.dragondive_linux import DragonDiveLinuxClient
 
 
 class _FakeResponse:
@@ -623,8 +623,8 @@ class _FakeOpener:
         return _FakeResponse(self._payload)
 
 
-def _bare_client() -> MiniSkydiveLinuxClient:
-    client = MiniSkydiveLinuxClient.__new__(MiniSkydiveLinuxClient)
+def _bare_client() -> DragonDiveLinuxClient:
+    client = DragonDiveLinuxClient.__new__(DragonDiveLinuxClient)
     client.ws_url = "ws://127.0.0.1:8790/v1/session"
     client.max_edge = 1280
     client.jpeg_quality = 58
@@ -633,7 +633,7 @@ def _bare_client() -> MiniSkydiveLinuxClient:
 
 def test_linux_sync_capture_config_from_backend(monkeypatch: Any) -> None:
     opener = _FakeOpener({"capture": {"max_edge": 1920, "jpeg_quality": 82}})
-    monkeypatch.setattr("linux.miniskydive_linux._NO_PROXY_OPENER", opener)
+    monkeypatch.setattr("linux.dragondive_linux._NO_PROXY_OPENER", opener)
     client = _bare_client()
 
     client._sync_runtime_config_from_backend()
@@ -647,21 +647,21 @@ def test_linux_sync_capture_config_clamps_and_tolerates_offline(monkeypatch: Any
     client = _bare_client()
 
     monkeypatch.setattr(
-        "linux.miniskydive_linux._NO_PROXY_OPENER",
+        "linux.dragondive_linux._NO_PROXY_OPENER",
         _FakeOpener({"capture": {"max_edge": 99999, "jpeg_quality": 10}}),
     )
     client._sync_runtime_config_from_backend()
     assert client.max_edge == 3840
     assert client.jpeg_quality == 30
 
-    monkeypatch.setattr("linux.miniskydive_linux._NO_PROXY_OPENER", _FakeOpener(exc=OSError("offline")))
+    monkeypatch.setattr("linux.dragondive_linux._NO_PROXY_OPENER", _FakeOpener(exc=OSError("offline")))
     client._sync_runtime_config_from_backend()
     assert client.max_edge == 3840
     assert client.jpeg_quality == 30
 
 
 def test_linux_sync_capture_config_ignores_missing_section(monkeypatch: Any) -> None:
-    monkeypatch.setattr("linux.miniskydive_linux._NO_PROXY_OPENER", _FakeOpener({"llm": {}}))
+    monkeypatch.setattr("linux.dragondive_linux._NO_PROXY_OPENER", _FakeOpener({"llm": {}}))
     client = _bare_client()
 
     client._sync_runtime_config_from_backend()
@@ -673,7 +673,7 @@ def test_linux_sync_capture_config_ignores_missing_section(monkeypatch: Any) -> 
 def test_linux_sync_runtime_config_applies_virtual_cursor(monkeypatch: Any) -> None:
     client = _bare_client()
     client.virtual_cursor_enabled = True
-    monkeypatch.setattr("linux.miniskydive_linux._NO_PROXY_OPENER", _FakeOpener({"virtual_cursor": False}))
+    monkeypatch.setattr("linux.dragondive_linux._NO_PROXY_OPENER", _FakeOpener({"virtual_cursor": False}))
 
     client._sync_runtime_config_from_backend()
 

@@ -99,6 +99,9 @@ def test_ephemeral_probe_counts_against_image_budget_and_keeps_its_own_frame():
     urls = _image_urls(msgs)
     assert len(urls) == 2
     assert probe.data_url() in urls
+    burst = [ScreenFrame(jpeg_bytes=bytes([i]), width=80, height=60) for i in range(3)]
+    packet = mem.messages_with_ephemeral_user("live batch", frame=probe, extra_frames=burst)
+    assert _image_urls(packet) == [f.data_url() for f in burst[-2:]]
     assert msgs[-1]["role"] == "user"
     assert msgs[-1]["content"][-1]["image_url"]["url"] == probe.data_url()
 
@@ -155,6 +158,8 @@ def _run_scripted(tmp_path, mode: str) -> _ScriptedTurnLLM:
         llm=llm,
         asr=MockASR(),
         executor=CallbackExecutor(exec_cb),
+        # Fast completion requires a post-action frame newer than the click.
+        frame_provider=lambda seq: ScreenFrame(jpeg_bytes=b"screen", width=320, height=180, seq=seq),
         history=HistoryStore(tmp_path, session_id=f"speed-{mode}"),
     )
     res = asyncio.run(rt.submit_text("do the thing", wait=True))
@@ -172,3 +177,22 @@ def test_reflect_mode_always_still_verifies(tmp_path):
     llm = _run_scripted(tmp_path, "always")
     assert llm.fast_calls == 2
     assert llm.reflect_calls == 1
+
+
+def test_duplicate_native_images_omit_only_the_older_copy_from_request():
+    from dataclasses import replace
+
+    first = ScreenFrame(b"identical", 80, 60, seq=1, front_window="app:1")
+    for second, expected in [
+        (replace(first, seq=2), 1),
+        (replace(first, seq=2, front_window="app:2"), 2),
+        (replace(first, seq=2, jpeg_bytes=b"tiny change"), 2),
+    ]:
+        mem = SharedKVCacheMemory32K("sys", ContextConfig(max_history_images=2))
+        mem.append_user("one", frame=first)
+        mem.append_assistant("wait 100")
+        mem.append_user("two", frame=second)
+        msgs = mem.messages()
+        assert _count_images(msgs) == expected
+        assert _image_urls(msgs)[-1] == second.data_url()
+        assert mem.stats()["attached_images"] == 2

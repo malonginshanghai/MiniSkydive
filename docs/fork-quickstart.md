@@ -1,4 +1,4 @@
-# MiniSkydive fork R2 — Start here
+# DragonDive R3 — Start here
 
 [简体中文](fork-quickstart.zh-CN.md) · [Repository](../README.md) · [Releases](https://github.com/malonginshanghai/MiniSkydive/releases)
 
@@ -6,17 +6,17 @@ This is the **malonginshanghai** community fork of [MiG-NJU/MiniSkydive](https:/
 
 ## 1. What is new in this fork?
 
-**R2 · local algorithmic speedups (zero extra model calls)**
+**R3 · DragonDive — desktop accuracy, grounding and multi-task upgrade**
 
-- **Workflow replay cache** (`agent/workflow_cache.py`): each cleanly completed task is stored as a workflow (normalized goal, 32×18 masked screen fingerprints of start/final frames, ordered action chain). Repeating the same instruction on a visually identical screen replays the chain locally in milliseconds; the final frame is fingerprint-verified, any mismatch invalidates the entry and falls back to the normal model loop. Destructive/irreversible goals are never cached or replayed. Cache: `<runs_dir>/workflow_cache.json` (LRU 64); logs `[REPLAY] HIT … llm_calls=0`.
-- **DeepSeek no-thinking fast lane** (`reasoning_effort: "none"` for actions, `minimal` for reflection), **bounded screenshot history** (`max_history_images = 3`), **deterministic multi-action bursts**, **`reflect_mode = "fast"`** and **`[SPEED]` telemetry** including `prompt_cache=<hit>/<prompt>`.
-- Actual speed and model compatibility depend on the provider and workload; no fixed multiplier is promised.
-
-**Carried over from R1**
-
-- Up to eight labeled virtual cursors on one physical pointer; round-robin scheduling keeps click/type/Return gestures together.
-- Mandarin-first local speech recognition, audio preprocessing and command-vocabulary corrections.
-- SOCKS proxy support in HTTPX dependencies.
+- **Renamed to DragonDive** across the macOS/Windows/Linux/Android apps, UI, launch scripts and docs; the internal Python package remains `skydive_agent` and the CLI remains `skydive-agent` for compatibility.
+- **Structured screen evidence**: the native macOS client collects Accessibility controls and supplements them with Apple Vision OCR. The planner can target named controls (`click X Y target="..."`), call `activate "exact label"` and attach `expect_ui="..."` to verify that the expected UI appeared.
+- **One action at a time** (`verify_each_action = true` by default): after each desktop action, re-ground on a fresh screenshot before the next one. Named clicks are validated against the current window and local hit-testing, stale targets are rejected, and repeated/failed actions are caught locally.
+- **Local guards and deterministic launch**: stop commands abort locally; unambiguous read-only questions stay answer-only; ambiguous requests get a short clarification; exact single-step “open/switch to app” requests are verified locally without a model round-trip.
+- **macOS near-speech microphone gate** (off / light / near / strict, default near) plus Mandarin VAD pre-roll (160 ms) and hangover (620 ms).
+- **Task center with per-cursor jobs**: assign independent goals to M1–M8 in parallel, stop each task separately, and see per-task progress in the floating bar. The bundled **local Mahjong !! pair finder** plays supported boards with local vision and mouse clicks (no model calls while pairing).
+- **Accuracy-first defaults**: 32K context, `max_history_images = 2`, JPEG quality 75, screen watch only after an explicit monitoring request, no speculative partial-speech actions, and workflow replay disabled by default (`workflow_cache_enabled = false`; existing entries are preserved).
+- See [Desktop accuracy notes (Chinese)](desktop-accuracy.zh-CN.md) for the detailed rules and thresholds.
+- Earlier releases still included: 1–8 virtual cursors, Mandarin ASR + personal-name lexicon (`桑总`/`张总` homophone repair), token-saving request gates, workflow replay cache (optional), DeepSeek no-thinking fast lane, bounded screenshot history, multi-action bursts and `[SPEED]`/`[USAGE]` telemetry. Actual speed and model compatibility depend on the provider and workload; no fixed multiplier is promised.
 
 ## 2. Watch or try the demo
 
@@ -40,7 +40,7 @@ Prerequisites: Git, Xcode Command Line Tools, Python 3.11+ (or uv), Internet for
 xcode-select --install   # only if Command Line Tools is missing
 git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
-git switch --detach fork-v0.2.0-r2
+git switch --detach fork-v0.2.0-r3
 ./install.sh
 cp .env.example .env.local   # first setup only; don't overwrite an existing configuration
 ./start_app.sh
@@ -63,7 +63,7 @@ Native installers from the original project are available at [upstream releases]
 
 In Settings → API & Model (or the floating-bar gear on other desktop systems) choose the protocol and your authorized endpoint, model and API token. HTTP VLM models must accept images; OpenAI Realtime and Gemini Live have separate WebSocket settings. API services and models may cost money; local ASR does not replace the model API.
 
-For file-based configuration, edit the private, git-ignored `.env.local` with the provider's URL, model and token. Never commit or share API keys. Mandarin ASR defaults to `[asr] language = "zh"`; choose an appropriate supported language for English use. Configure `[agent] cursor_count = 1..8`, `cursor_scheduler = "round_robin"` and `[context] max_history_images = 3` in `config.toml`. To use a SOCKS proxy, the release includes HTTPX's SOCKS extra. No proxy or API changes are required for the offline demo.
+For file-based configuration, edit the private, git-ignored `.env.local` with the provider's URL, model and token. Never commit or share API keys. Mandarin ASR defaults to `[asr] language = "zh"`; choose an appropriate supported language for English use. Configure `[agent] cursor_count = 1..8`, `cursor_scheduler = "round_robin"` and `[context] max_history_images = 2` in `config.toml`. To use a SOCKS proxy, the release includes HTTPX's SOCKS extra. No proxy or API changes are required for the offline demo.
 
 On macOS, `./start_app.sh doctor` checks local dependencies and permissions; `./start_app.sh stop` stops the app/backend. `Esc` interrupts a task; `Esc` twice pauses listening. Verify permissions, endpoint/model access and billing independently. Read the source and choose only trusted providers before enabling continuous screen capture or microphone input. Screen frames and voice may be sent to the configured provider; local session history may contain sensitive material. Use harmless test data and stop before approving consequential actions.
 

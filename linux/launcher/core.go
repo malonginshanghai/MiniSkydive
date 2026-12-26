@@ -51,7 +51,7 @@ func BuildBrainArgs(rootDir string, target string, port int) []string {
 
 func BuildClientArgs(rootDir string, port int, ownsBackend bool) []string {
 	args := []string{
-		filepath.Join(rootDir, "linux", "miniskydive_linux.py"),
+		filepath.Join(rootDir, "linux", "dragondive_linux.py"),
 		"--url", fmt.Sprintf("ws://127.0.0.1:%d/v1/session", port),
 	}
 	if ownsBackend {
@@ -80,7 +80,7 @@ func ReadLogTail(logPath string, maxBytes int) string {
 }
 
 func LaunchApp(rootDir string, phoneMode bool, port int) error {
-	readyStamp := filepath.Join(rootDir, ".venv", ".miniskydive_linux_ready")
+	readyStamp := filepath.Join(rootDir, ".venv", ".dragondive_linux_ready")
 	py := filepath.Join(rootDir, ".venv", "bin", "python")
 
 	if _, err := os.Stat(readyStamp); err != nil || !fileExists(py) {
@@ -119,7 +119,7 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			if lf != nil {
 				_ = lf.Close()
 			}
-			return fmt.Errorf("failed to start MiniSkydive brain: %w", err)
+			return fmt.Errorf("failed to start DragonDive brain: %w", err)
 		}
 		if lf != nil {
 			_ = lf.Close()
@@ -130,9 +130,9 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			}
 			tail := ReadLogTail(brainLogPath, 600)
 			if tail != "" {
-				return fmt.Errorf("MiniSkydive local runtime did not become ready on 127.0.0.1:%d within 30s.\n\nRecent brain.log:\n%s", port, tail)
+				return fmt.Errorf("DragonDive local runtime did not become ready on 127.0.0.1:%d within 30s.\n\nRecent brain.log:\n%s", port, tail)
 			}
-			return fmt.Errorf("MiniSkydive local runtime did not become ready on 127.0.0.1:%d within 30s (check %s)", port, brainLogPath)
+			return fmt.Errorf("DragonDive local runtime did not become ready on 127.0.0.1:%d within 30s (check %s)", port, brainLogPath)
 		}
 		ownsBackend = true
 	}

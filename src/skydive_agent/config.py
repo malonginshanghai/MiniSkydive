@@ -40,7 +40,7 @@ def _default_user_data_dir() -> Path:
     if sys.platform == "win32":
         local_appdata = os.environ.get("LOCALAPPDATA")
         base = Path(local_appdata) if local_appdata else (Path.home() / "AppData" / "Local")
-        return base / "MiniSkydive"
+        return base / "DragonDive"
     return Path.home() / ".local" / "share" / "skydive-agent"
 
 
@@ -119,6 +119,7 @@ class VADConfig:
     silero_threshold: float = 0.5
     silero_model_path: str = ""
     start_ms: int = 90
+    pre_roll_ms: int = 160
     hangover_ms: int = 450
     streaming_partial: bool = True
     partial_min_ms: int = 300
@@ -155,6 +156,7 @@ class ASRConfig:
 @dataclass
 class AgentConfig:
     max_steps_per_task: int = 36
+    verify_each_action: bool = False  # Enabled in the desktop profile.
     fast_burst_max_steps: int = 12  # Fast closed-loop steps before escalating to slow planner/verifier
     reflect_mode: str = "smart"  # "smart" (skip slow only for pure non-GUI Q&A; ALWAYS verify GUI tasks) | "always" | "fast" (also skip slow verify after a clean `done` seen on a fresh post-action screenshot)
     fast_timing_log: bool = True  # print `[SPEED] step=... ttft=...` latency breakdown per fast turn
@@ -180,6 +182,7 @@ class AgentConfig:
     auto_capture_screen: bool = False
     # Continuous visual screen-change trigger (audio + vision dual-driven)
     proactive_screen_watch: bool = False
+    watch_requires_request: bool = False
     watch_min_interval_s: float = 0.6
     watch_min_change_ratio: float = 0.03
     watch_post_action_cooldown_s: float = 0.8

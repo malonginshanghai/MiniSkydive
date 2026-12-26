@@ -29,7 +29,7 @@ from skydive_agent.audio.vad import _locate_silero_onnx
 from skydive_agent.config import AppConfig, VADConfig, load_config
 from skydive_agent.context.history_store import HistoryStore
 from skydive_agent.llm.client import LLMCallResult
-from windows.miniskydive_win import MiniSkydiveWindowsClient, _HeadlessTkStub
+from windows.dragondive_win import DragonDiveWindowsClient, _HeadlessTkStub
 
 
 def _make_jpeg(w: int = 800, h: int = 500, color: tuple[int, int, int] = (30, 40, 50)) -> bytes:
@@ -132,7 +132,7 @@ def test_issue15_shutdown_respects_other_sessions_and_windows_ownership(tmp_path
             assert r_ok.json()["shutting_down"] is True
             assert shutdown_calls == [True]
 
-    # Verify MiniSkydiveWindowsClient Quit ownership + offline Settings feedback
+    # Verify DragonDiveWindowsClient Quit ownership + offline Settings feedback
     called_urls: list[str] = []
 
     class _FakeResp:
@@ -154,11 +154,11 @@ def test_issue15_shutdown_respects_other_sessions_and_windows_ownership(tmp_path
             raise ConnectionRefusedError("WinError 10061: No connection could be made")
         return _FakeResp()
 
-    import windows.miniskydive_win as win_mod
+    import windows.dragondive_win as win_mod
 
     monkeypatch.setattr(win_mod._NO_PROXY_OPENER, "open", _fake_open)
 
-    shared_client = MiniSkydiveWindowsClient(
+    shared_client = DragonDiveWindowsClient(
         "ws://127.0.0.1:8790/v1/session",
         tk_module=_HeadlessTkStub,
         owns_backend=False,
@@ -167,7 +167,7 @@ def test_issue15_shutdown_respects_other_sessions_and_windows_ownership(tmp_path
     shared_client._quit_app()
     assert called_urls == []
 
-    owned_client = MiniSkydiveWindowsClient(
+    owned_client = DragonDiveWindowsClient(
         "ws://127.0.0.1:8790/v1/session",
         tk_module=_HeadlessTkStub,
         owns_backend=True,
@@ -177,7 +177,7 @@ def test_issue15_shutdown_respects_other_sessions_and_windows_ownership(tmp_path
     owned_client._quit_app()
     assert called_urls == ["http://127.0.0.1:8790/v1/shutdown"]
 
-    offline_client = MiniSkydiveWindowsClient(
+    offline_client = DragonDiveWindowsClient(
         "ws://127.0.0.1:1/v1/session",
         tk_module=_HeadlessTkStub,
         owns_backend=False,
@@ -194,7 +194,7 @@ def test_issue15_shutdown_respects_other_sessions_and_windows_ownership(tmp_path
 # Issue #16: Live state sync, physical mic release, and muted reconnect safety
 # ---------------------------------------------------------------------------
 def test_issue16_windows_live_state_sync_mic_close_and_muted_reconnect(tmp_path, monkeypatch):
-    win_client = MiniSkydiveWindowsClient(
+    win_client = DragonDiveWindowsClient(
         "ws://127.0.0.1:8790/v1/session",
         tk_module=_HeadlessTkStub,
         owns_backend=False,

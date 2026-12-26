@@ -6,9 +6,9 @@ import (
 )
 
 func TestPsSingleQuotePreservesWindowsBackslashesAndEscapesQuotes(t *testing.T) {
-	in := `C:\Users\O'Connor$Dev\AppData\Local\Programs\MiniSkydive\MiniSkydive.exe`
+	in := `C:\Users\O'Connor$Dev\AppData\Local\Programs\DragonDive\DragonDive.exe`
 	got := psSingleQuote(in)
-	want := `'C:\Users\O''Connor$Dev\AppData\Local\Programs\MiniSkydive\MiniSkydive.exe'`
+	want := `'C:\Users\O''Connor$Dev\AppData\Local\Programs\DragonDive\DragonDive.exe'`
 	if got != want {
 		t.Fatalf("psSingleQuote(%s) = %s, want %s", in, got, want)
 	}

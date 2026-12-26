@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// MiniSkydive native macOS companion app (clean-room Swift Package).
+// DragonDive native macOS companion app (clean-room Swift Package).
 import Foundation
 import PackageDescription
 
@@ -23,15 +23,15 @@ let testLinkerSettings: [LinkerSetting] = hasCLTTesting
     : []
 
 let package = Package(
-    name: "MiniSkydive",
+    name: "DragonDive",
     platforms: [.macOS(.v13)],
     products: [
-        .library(name: "MiniSkydiveKit", targets: ["MiniSkydiveKit"]),
-        .executable(name: "MiniSkydiveApp", targets: ["MiniSkydiveApp"]),
+        .library(name: "DragonDiveKit", targets: ["DragonDiveKit"]),
+        .executable(name: "DragonDiveApp", targets: ["DragonDiveApp"]),
     ],
     targets: [
         .target(
-            name: "MiniSkydiveKit",
+            name: "DragonDiveKit",
             swiftSettings: swift5Mode,
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -49,8 +49,8 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "MiniSkydiveApp",
-            dependencies: ["MiniSkydiveKit"],
+            name: "DragonDiveApp",
+            dependencies: ["DragonDiveKit"],
             swiftSettings: swift5Mode,
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -59,8 +59,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "MiniSkydiveTests",
-            dependencies: ["MiniSkydiveKit"],
+            name: "DragonDiveTests",
+            dependencies: ["DragonDiveKit"],
             swiftSettings: testSwiftSettings,
             linkerSettings: testLinkerSettings
         ),

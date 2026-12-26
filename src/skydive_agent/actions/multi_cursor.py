@@ -284,7 +284,7 @@ class MultiCursorArbiter:
             return
         seen: set[int] = set()
         for item in self._queue[:8]:
-            if item.cursor_id in seen:
+            if getattr(item.executor, "emits_cursor_position", False) or item.cursor_id in seen:
                 continue
             pos = self._extract_position(item.verb, item.args)
             if pos is None:
@@ -507,7 +507,7 @@ class MultiCursorArbiter:
         if item.task_id:
             cur.task_id = item.task_id
 
-        if self._on_cursor_move and pos is not None:
+        if self._on_cursor_move and pos is not None and not getattr(item.executor, "emits_cursor_position", False):
             self._notify(
                 self._on_cursor_move(
                     cur.cursor_id, cur.label, cur.color_css, cur.x, cur.y, item.verb
@@ -552,7 +552,15 @@ class MultiCursorArbiter:
             # Release the arbitration lock while the physical pointer action runs;
             # _button_held_by prevents any other cursor from taking over mid-drag.
             # All items in a gesture belong to the same cursor and run back-to-back.
+            failed = False
             for item, cmd in prepared:
+                # The caller can be cancelled after the arbiter took this gesture
+                # out of the queue. Do not type into a previously focused field.
+                if item.future.cancelled() and item.verb != "mouse_up":
+                    continue
+                if failed and item.verb in KEYBOARD_VERBS:
+                    item.future.set_result(ActionResult(command=cmd, ok=False, error="previous gesture action failed"))
+                    continue
                 result: ActionResult
                 try:
                     if item.verb in ("mouse_down", "drag", "stroke", "circle", "ellipse"):
@@ -568,6 +576,7 @@ class MultiCursorArbiter:
                         if self._button_held_by == cur.cursor_id:
                             self._button_held_by = None
                     cur.state = "done" if not self._queue else "waiting"
+                failed = not result.ok
                 if not item.future.done():
                     item.future.set_result(result)
 

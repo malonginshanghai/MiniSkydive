@@ -10,15 +10,15 @@ import (
 )
 
 func TestBuildBrainAndClientArgsLinux(t *testing.T) {
-	b := BuildBrainArgs("/opt/MiniSkydive", "linux", 8790)
+	b := BuildBrainArgs("/opt/DragonDive", "linux", 8790)
 	if len(b) != 12 || b[6] != "linux" || b[11] != "8790" {
 		t.Fatalf("unexpected Linux brain args: %#v", b)
 	}
-	cShared := BuildClientArgs("/opt/MiniSkydive", 8790, false)
+	cShared := BuildClientArgs("/opt/DragonDive", 8790, false)
 	if len(cShared) != 3 || cShared[2] != "ws://127.0.0.1:8790/v1/session" {
 		t.Fatalf("unexpected shared client args: %#v", cShared)
 	}
-	cOwned := BuildClientArgs("/opt/MiniSkydive", 8790, true)
+	cOwned := BuildClientArgs("/opt/DragonDive", 8790, true)
 	if len(cOwned) != 4 || cOwned[3] != "--owns-backend" {
 		t.Fatalf("unexpected owned client args: %#v", cOwned)
 	}

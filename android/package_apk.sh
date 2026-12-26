@@ -1,15 +1,15 @@
 #!/bin/bash
-# Build, unit-test, and sign the self-contained standalone Android APK (`dist/MiniSkydive-Android.apk`)
+# Build, unit-test, and sign the self-contained standalone Android APK (`dist/DragonDive-Android.apk`)
 # with bundled offline Silero VAD + SenseVoice-Small int8 + sherpa-onnx ARM64 JNI (zero runtime download).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/dist"
-APK_OUT="$OUT_DIR/MiniSkydive-Android.apk"
+APK_OUT="$OUT_DIR/DragonDive-Android.apk"
 
-TOOLCHAIN_DIR="${SKYDIVE_ANDROID_TOOLCHAIN:-$HOME/.cache/miniskydive-android-toolchain}"
-CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/miniskydive-build}"
+TOOLCHAIN_DIR="${SKYDIVE_ANDROID_TOOLCHAIN:-$HOME/.cache/dragondive-android-toolchain}"
+CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/dragondive-build}"
 
 if [ -d "$TOOLCHAIN_DIR/jdk17" ]; then
   export JAVA_HOME="$TOOLCHAIN_DIR/jdk17"
@@ -68,14 +68,14 @@ test -s "$SCRIPT_DIR/app/src/main/assets/models/sensevoice/model.int8.onnx"
 test -s "$SCRIPT_DIR/app/src/main/assets/models/sensevoice/tokens.txt"
 
 echo "==> Step 2/5: Ensuring Android V1/V2/V3 release signing keystore"
-KS_FILE="$SCRIPT_DIR/keystore/miniskydive-release.jks"
+KS_FILE="$SCRIPT_DIR/keystore/dragondive-release.jks"
 if [ ! -s "$KS_FILE" ]; then
   keytool -genkeypair -v \
     -keystore "$KS_FILE" \
-    -alias miniskydive \
+    -alias dragondive \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass miniskydive -keypass miniskydive \
-    -dname "CN=MiniSkydive, OU=OpenSource, O=MiG-NJU, L=Nanjing, ST=Jiangsu, C=CN"
+    -storepass dragondive -keypass dragondive \
+    -dname "CN=DragonDive, OU=OpenSource, O=MiG-NJU, L=Nanjing, ST=Jiangsu, C=CN"
 fi
 
 echo "==> Step 3/5: Running Android JUnit test suite"

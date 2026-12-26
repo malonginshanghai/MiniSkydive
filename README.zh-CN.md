@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="https://miniskydive.github.io"><img src="assets/banner.png" width="100%" alt="MiniSkydive — 对 OpenAI Skydive 的开源探索" /></a>
+  <a href="https://miniskydive.github.io"><img src="assets/banner.png" width="100%" alt="DragonDive — 对 OpenAI Skydive 的开源探索" /></a>
   <p><strong>You Speak, I Act</strong> — 开源的 Skydive 风格桌面 Agent</p>
   <p><strong>macOS · Windows · Linux · Android Phone · MCP/Skill</strong></p>
   <p><sub>💡 <strong>平台体验说明：</strong>目前仅 <strong>macOS</strong> 原生端支持最佳完整体验，其他系统版本（<strong>Windows · Linux · Android</strong>）目前仅供预览体验。</sub></p>
@@ -15,7 +15,7 @@
     <br />
     <a href="#开放模型配置url--model--token"><img src="https://img.shields.io/badge/API-HTTP%20VLM%20%C2%B7%20OpenAI%20Realtime%20%C2%B7%20Gemini%20Live-334155?style=flat-square" alt="HTTP VLM & Realtime API" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-475569?style=flat-square" alt="Apache-2.0 License" /></a>
-    <a href="#交流群"><img src="https://img.shields.io/badge/WeChat-%E4%BA%A4%E6%B5%81%E7%BE%A4-07c160?style=flat-square&logo=wechat&logoColor=white" alt="加入 MiniSkydive 微信交流群" /></a>
+    <a href="#交流群"><img src="https://img.shields.io/badge/WeChat-%E4%BA%A4%E6%B5%81%E7%BE%A4-07c160?style=flat-square&logo=wechat&logoColor=white" alt="加入 DragonDive 微信交流群" /></a>
   </p>
 
   <p>
@@ -23,12 +23,17 @@
   </p>
 </div>
 
-## 本分支 · Malong R2
+## 本分支 · DragonDive R3
 
-**[下载本分支 R2 正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r2)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md) | [版本说明](docs/fork-release-notes.md)
+**[下载 DragonDive R3 正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r3)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md) | [版本说明](docs/fork-release-notes.md)
 
-- **R2 新增：本地算法提速（不增加模型调用）** —— 自学习**工作流回放缓存**（在画面一致时重复同一指令，毫秒级本地回放已记录的动作链，并用终点画面指纹校验；失败立即失效并回退正常模型流程），以及 DeepSeek 无思考快速通道、历史截图上限、连续多动作突发、`reflect_mode="fast"` 与 prompt-cache 可观测日志。详见下方[提速要点](#r2-提速要点本地算法--请求优化)。
-- R1 已含：1–8 个虚拟光标（轮询调度，点击/输入/回车原子执行）、普通话指令识别优化（音频预处理 + 指令词纠错）、SOCKS 代理支持。
+- **DragonDive R3 —— 桌面准确度、屏幕定位与多任务升级**（首个以 DragonDive 名称发布的版本；应用/界面/脚本/文档已从 MiniSkydive 更名，Python 包名 `skydive_agent` 保留以兼容旧配置）：
+  - 原生辅助功能（AX）+ Apple Vision OCR 结构化屏幕证据、带名称的点击目标（`click X Y target="..."`）、`activate "名称"` 与 `expect_ui` 结果校验；`verify_each_action = true` 时每步桌面操作后用新截图核对再规划下一步；
+  - 本地意图护栏（停止指令 / 只读问答 / 歧义澄清）、确定性单步打开应用、macOS 近讲麦克风过滤、普通话 VAD 预留首音与长停顿优化；
+  - **任务中心 + 每鼠标独立任务**（M1–M8 并行分配、逐任务停止、悬浮栏进度），以及内置**本地 Mahjong !! 配对执行器**（配对过程零模型调用）；
+  - 准确度优先默认值：32K 上下文、`max_history_images = 2`、JPEG 质量 75、屏幕监听需明确请求、不做半句提前动作、工作流回放保留但默认关闭。
+  - 详细说明见 [桌面语音与操作验证](docs/desktop-accuracy.zh-CN.md)。
+- 继承早期版本能力：1–8 个虚拟光标（轮询原子动作组）、普通话识别优化 + 个人姓名同音词典（`桑总`/`张总` 纠错）、省 token 请求门控 + `[USAGE]` 用量日志、**工作流回放缓存**、**DeepSeek 无思考快速通道**、历史截图窗口、连续多动作突发、`reflect_mode="fast"` 与 prompt-cache 可观测日志。
 - [中英文离线交互演示](docs/fork-demo.html)（下载源码后用浏览器打开），或[运行实际解析器与调度器示例](examples/demo_cursors.py)。使用合成数据与记录执行器，不读取真实桌面、不测速。
 - 下方原始视频、论文、评测及安装包属于 **[上游 MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**。源码安装请克隆本仓库；上游安装包不等同本增强版本。完整保留上游 Apache-2.0 许可与署名。
 
@@ -50,7 +55,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 <br />
 
 <p align="center">
-  <img src="assets/framework.zh-CN.svg" alt="MiniSkydive 核心能力" width="100%" />
+  <img src="assets/framework.zh-CN.svg" alt="DragonDive 核心能力" width="100%" />
 </p>
 
 <br />
@@ -58,7 +63,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 ## 方法架构
 
 <p align="center">
-  <img src="assets/method.zh-CN.svg" alt="MiniSkydive 方法架构图" width="100%" />
+  <img src="assets/method.zh-CN.svg" alt="DragonDive 方法架构图" width="100%" />
 </p>
 
 - **实时流式交互（话未说完先动手）**：持续监听语音与屏幕变化——话没说完即可提前开始动作，屏幕出现新状态自动触发响应，随时开口就能打断。
@@ -81,7 +86,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 
 ## 实验定量对比
 
-我们围绕实时人机桌面协作所需的三大核心能力对 **MiniSkydive** 进行了系统评测：复杂桌面任务执行（**OSWorld-Verified**）、实时交互控制（[**Skydive-Arena**](skydive-arena/README.zh-CN.md)）与主动流式交互（**OmniInteract**）。为公平隔离系统架构与基座模型能力，MiniSkydive、Baseline CUA（标准多轮动作前慢思考基线）、Freefall 与 Open-Skydive 统一共享 **DeepSeek-V4.1-Flash** 基座。
+我们围绕实时人机桌面协作所需的三大核心能力对 **DragonDive** 进行了系统评测：复杂桌面任务执行（**OSWorld-Verified**）、实时交互控制（[**Skydive-Arena**](skydive-arena/README.zh-CN.md)）与主动流式交互（**OmniInteract**）。为公平隔离系统架构与基座模型能力，DragonDive、Baseline CUA（标准多轮动作前慢思考基线）、Freefall 与 Open-Skydive 统一共享 **DeepSeek-V4.1-Flash** 基座。
 
 ### 1. 复杂桌面任务执行（`OSWorld-Verified`）
 
@@ -96,7 +101,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 | Open-Skydive | 实时 CUA | 14.4 | 14.2 | 27.3 |
 | Qwen3-Omni-30B | 全双工 / 全模态模型 | 5.0 | 5.0 | 28.7 |
 | MiniCPM-o 4.5 | 全双工 / 全模态模型 | 0.3 | 0.3 | 29.8 |
-| **MiniSkydive (Ours)** | **免训练全双工桌面智能体** | **47.5** | **47.2** | **16.8** |
+| **DragonDive (Ours)** | **免训练全双工桌面智能体** | **47.5** | **47.2** | **16.8** |
 
 ### 2. 实时交互控制（[`Skydive-Arena`](skydive-arena/README.zh-CN.md)）
 
@@ -112,7 +117,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 | Open-Skydive | 226.8 | 214.0 | 95.3 | 524.0 | 173.5 | 209.8 |
 | Qwen3-Omni-30B | 45.8 | 57.5 | 43.3 | 111.0 | 29.5 | 17.5 |
 | MiniCPM-o 4.5 | 12.3 | 19.5 | 0.0 | 35.5 | 0.0 | 12.5 |
-| **MiniSkydive (Ours)** | **453.0** | **335.5** | **158.3** | **784.5** | **740.0** | **423.5** |
+| **DragonDive (Ours)** | **453.0** | **335.5** | **158.3** | **784.5** | **740.0** | **423.5** |
 
 ### 3. 主动流式多模态交互（`OmniInteract`）
 
@@ -128,7 +133,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 | AURA† | 0.3630 | 0.4670 | 0.5490 | 0.5960 | – | 0.3760 | 0.2700 | – |
 | Qwen3-Omni-30B | 0.3649 | 0.4845 | 0.6331 | 0.4678 | 0.4890 | 0.4397 | 0.0739 | 1,875 |
 | MiniCPM-o 4.5 | 0.3445 | 0.4209 | 0.6662 | 0.5753 | 0.3695 | 0.2700 | 0.2869 | 897 |
-| **MiniSkydive (Ours)** | **0.4940** | **0.6755** | **0.8284** | **0.8072** | **0.6307** | 0.5620 | **0.5309** | **865** |
+| **DragonDive (Ours)** | **0.4940** | **0.6755** | **0.8284** | **0.8072** | **0.6307** | 0.5620 | **0.5309** | **865** |
 
 <br />
 
@@ -236,11 +241,11 @@ cd MiniSkydive
 # 2. 配置 API Base URL、Model 与 Token（也可启动后直接在 App 界面填写）
 cp .env.example .env.local
 
-# 3. 启动 MiniSkydive
+# 3. 启动 DragonDive
 ./start_app.sh
 ```
 
-> 首次启动请在 **系统设置 → 隐私与安全性** 中授予 `MiniSkydive` 的 **麦克风**、**辅助功能** 和 **屏幕录制** 权限。（通过 `.dmg` 安装请先拖入 **应用程序**；如首次打开遇到 macOS 未公证安全提示，前往 **系统设置 → 隐私与安全性** 底部点击 **「仍要打开」**，或终端执行 `xattr -cr /Applications/MiniSkydive.app` 即可。）
+> 首次启动请在 **系统设置 → 隐私与安全性** 中授予 `DragonDive` 的 **麦克风**、**辅助功能** 和 **屏幕录制** 权限。（通过 `.dmg` 安装请先拖入 **应用程序**；如首次打开遇到 macOS 未公证安全提示，前往 **系统设置 → 隐私与安全性** 底部点击 **「仍要打开」**，或终端执行 `xattr -cr /Applications/DragonDive.app` 即可。）
 
 <br />
 
@@ -262,27 +267,29 @@ cp .env.example .env.local
 
 ## R2 提速要点（本地算法 + 请求优化）
 
+> **R3 默认值说明：** R3 默认优先保证准确度——`verify_each_action = true`、`workflow_cache_enabled = false`、`early_action_on_partial = false`、`max_history_images = 2`、`jpeg_quality = 75`、`max_tokens = 32768`。以下提速能力仍保留，可在 `config.toml` 中按需开启。
+
 模型本身的延迟是固定的，因此本分支同时用**本地算法**减少所需的大模型往返次数：
 
 - **工作流回放缓存（`agent/workflow_cache.py`，零模型调用）**：每个干净完成的任务都会保存为一个紧凑工作流——归一化后的指令文本、起始与结束画面的灰度指纹（32×18，已遮罩菜单栏/悬浮条）、以及有序的鼠标/键盘动作链。当用户在画面一致时重复同一指令，动作链会在本地毫秒级回放；结束前用终点画面指纹与记录值校验，只有匹配才报告完成；若不匹配则当场失效，并从真实画面状态交回正常模型流程。删除、支付、提交、关闭等破坏性/不可逆指令永不缓存、永不回放。缓存位于 `<runs_dir>/workflow_cache.json`（LRU，最多 64 条），日志输出 `[REPLAY] HIT … llm_calls=0` / `[REPLAY] recorded …`。
 - **画面状态感知复用**：新截图与上一帧差异 < 1.5% 时复用旧帧，不重复上传 JPEG，保持前缀缓存命中率。
 - **流式动作执行**：模型仍在生成动作突发时即逐行解析并交给执行器，指针移动与生成重叠。
-- **投机提前动作**：`open_app` / `open_url` / 清除悬浮层等安全准备动作可在语音尚未结束时提前触发。
+- **投机提前动作**（默认关闭，可配 `early_action_on_partial = true`）：`open_app` / `open_url` / 清除悬浮层等安全准备动作可在语音尚未结束时提前触发。
 - **DeepSeek 无思考快速通道**：访问 `api.deepseek.com` 时，动作请求使用顶层 `reasoning_effort: "none"`，反思默认 `minimal`；自建 vLLM/SGLang 仍走 `chat_template_kwargs`。
-- **历史截图窗口**（`[context] max_history_images = 3`）：每次请求只上传最新 3 张截图，旧图替换为文字占位，上传/预填延迟不再随会话增长。
-- **连续多动作突发 + `reflect_mode = "fast"`**：一次回合下发完整确定性动作链；仅当快速模型已看到最新截图且干净地以 `done` 结束时才跳过慢验证。
+- **历史截图窗口**（`[context] max_history_images`，R3 默认 `2`）：每次请求只上传最新 N 张截图，旧图替换为文字占位，上传/预填延迟不再随会话增长。
+- **连续多动作突发 + `reflect_mode = "fast"`**（`verify_each_action = false` 时启用）：一次回合下发完整确定性动作链；仅当快速模型已看到最新截图且干净地以 `done` 结束时才跳过慢验证。
 - **可观测性**：`[SPEED]` 日志含 `ttft`、动作时间、回合墙钟时间与 `prompt_cache=<hit>/<prompt>`；`[agent]` 下可调 `workflow_cache_enabled` 及三个相似度阈值（默认 0.92 / 0.93 / 0.88）。
 
 <br />
 
 ## 交流群
 
-微信扫描群二维码加入 MiniSkydive 交流群：交流 3 群（2026 年 12 月 30 日前有效）或交流 2 群（2026 年 12 月 28 日前有效）。如果无法进群，请添加「MiniSkydive群助手」为好友，小助手会拉你进群。
+微信扫描群二维码加入 DragonDive 交流群：交流 3 群（2026 年 12 月 30 日前有效）或交流 2 群（2026 年 12 月 28 日前有效）。如果无法进群，请添加「DragonDive群助手」为好友，小助手会拉你进群。
 
 <p>
-  <a href="assets/wechat-group-3.jpg"><img src="assets/wechat-group-3.jpg" height="280" alt="MiniSkydive 交流 3 群微信二维码" /></a>
-  <a href="assets/wechat-group-2.png"><img src="assets/wechat-group-2.png" height="280" alt="MiniSkydive 交流 2 群微信二维码" /></a>
-  <a href="assets/wechat-assistant.png"><img src="assets/wechat-assistant.png" height="280" alt="MiniSkydive 群助手微信二维码" /></a>
+  <a href="assets/wechat-group-3.jpg"><img src="assets/wechat-group-3.jpg" height="280" alt="DragonDive 交流 3 群微信二维码" /></a>
+  <a href="assets/wechat-group-2.png"><img src="assets/wechat-group-2.png" height="280" alt="DragonDive 交流 2 群微信二维码" /></a>
+  <a href="assets/wechat-assistant.png"><img src="assets/wechat-assistant.png" height="280" alt="DragonDive 群助手微信二维码" /></a>
 </p>
 
 <br />
@@ -293,7 +300,7 @@ cp .env.example .env.local
 
 ```bibtex
 @article{nie2026miniskydive,
-  title   = {MiniSkydive: Exploring Open-Source Full-Duplex Agents for Real-Time Computer Use and Interaction},
+  title   = {DragonDive: Exploring Open-Source Full-Duplex Agents for Real-Time Computer Use and Interaction},
   author  = {Nie, Chang and Liu, Xiaoyu and Ji, Yuhao and Dong, Shaoqi and Du, Yuxuan and Fu, Chaoyou},
   journal = {arXiv preprint arXiv:2612.35593},
   year    = {2026},
@@ -307,10 +314,10 @@ cp .env.example .env.local
 
 ## 贡献者
 
-感谢每一位为 **MiniSkydive** 贡献代码、测试与建议的开发者！欢迎阅读 [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) 加入共建。
+感谢每一位为 **DragonDive** 贡献代码、测试与建议的开发者！欢迎阅读 [贡献指南 (CONTRIBUTING.md)](CONTRIBUTING.md) 加入共建。
 
 <a href="https://github.com/MiG-NJU/MiniSkydive/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=MiG-NJU/MiniSkydive" alt="MiniSkydive Contributors" />
+  <img src="https://contrib.rocks/image?repo=MiG-NJU/MiniSkydive" alt="DragonDive Contributors" />
 </a>
 
 ## Star 趋势

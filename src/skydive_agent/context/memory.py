@@ -434,6 +434,7 @@ class SharedKVCacheMemory32K:
         cap = int(getattr(self.cfg, "max_history_images", 0) or 0)
         remaining: int | None = None if cap <= 0 else max(0, cap - max(0, extra_frames_last))
         rev: list[tuple[MemoryTurn, list[ScreenFrame], int]] = []
+        newer: ScreenFrame | None = None
         for turn in reversed(self._turns):
             frames = turn.all_frames()
             if not frames:
@@ -446,6 +447,16 @@ class SharedKVCacheMemory32K:
                 kept = frames[len(frames) - k :] if k > 0 else []
                 omitted = len(frames) - k
                 remaining -= k
+                # Two observations of the very same native window often have
+                # identical bytes. Keep the newest, never backfill stale images.
+                # Preserve motion sequences and the full local history.
+                if len(kept) == len(frames) == 1 and newer and newer.front_window:
+                    older = kept[0]
+                    if ((older.front_window, older.front_app, older.display_id, older.width, older.height)
+                            == (newer.front_window, newer.front_app, newer.display_id, newer.width, newer.height)
+                            and older.jpeg_bytes == newer.jpeg_bytes):
+                        kept, omitted = [], 1
+                newer = frames[0] if len(frames) == 1 else None
             rev.append((turn, kept, omitted))
         rev.reverse()
         return rev
@@ -483,7 +494,9 @@ class SharedKVCacheMemory32K:
             out.append({"role": "assistant", "content": "(interrupted before reply)"})
         stamp = format_ts(ts)
         stamped = text if text.startswith("[") else f"[{stamp}] {text}"
-        out.append(self._format_message("user", stamped, frames))
+        cap = int(self.cfg.max_history_images or 0)
+        omitted = max(0, len(frames)-cap) if cap > 0 else 0
+        out.append(self._format_message("user", stamped, frames[omitted:], omitted=omitted))
         return out
 
     @staticmethod

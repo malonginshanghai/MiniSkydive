@@ -17,7 +17,7 @@ func showWindowsError(msg string) {
 	user32 := syscall.NewLazyDLL("user32.dll")
 	proc := user32.NewProc("MessageBoxW")
 	textPtr, err1 := syscall.UTF16PtrFromString(msg)
-	titlePtr, err2 := syscall.UTF16PtrFromString("MiniSkydive")
+	titlePtr, err2 := syscall.UTF16PtrFromString("DragonDive")
 	if err1 != nil || err2 != nil {
 		return
 	}

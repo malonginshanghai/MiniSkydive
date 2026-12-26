@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 
-echo ==> Building standalone MiniSkydive.exe with PyInstaller...
+echo ==> Building standalone DragonDive.exe with PyInstaller...
 if exist ".venv\Scripts\python.exe" (
     set "PY=.venv\Scripts\python.exe"
 ) else if exist "..\.venv\Scripts\python.exe" (
@@ -13,13 +13,13 @@ if exist ".venv\Scripts\python.exe" (
 
 "%PY%" -m pip install pyinstaller mss
 set "ICON_ARG="
-if exist "assets\MiniSkydive.ico" set "ICON_ARG=--icon=assets\MiniSkydive.ico"
+if exist "assets\DragonDive.ico" set "ICON_ARG=--icon=assets\DragonDive.ico"
 
-if exist "windows\miniskydive_win.py" (
-    set "ENTRY=windows\miniskydive_win.py"
+if exist "windows\dragondive_win.py" (
+    set "ENTRY=windows\dragondive_win.py"
 ) else (
-    set "ENTRY=miniskydive_win.py"
+    set "ENTRY=dragondive_win.py"
 )
 
-"%PY%" -m PyInstaller --noconfirm --clean --noconsole --onefile --name MiniSkydive %ICON_ARG% "%ENTRY%"
-echo [OK] Standalone executable ready at dist\MiniSkydive.exe
+"%PY%" -m PyInstaller --noconfirm --clean --noconsole --onefile --name DragonDive %ICON_ARG% "%ENTRY%"
+echo [OK] Standalone executable ready at dist\DragonDive.exe

@@ -1,6 +1,6 @@
-# MiniSkydive Computer Use — Portable Plugin & Universal Skill
+# DragonDive Computer Use — Portable Plugin & Universal Skill
 
-Package of **MiniSkydive**'s native **macOS**, **Windows 10/11**, and **Android Phone (ADB)** control capabilities as a standard **MCP Stdio Server (`skydive-agent-mcp`)** + **Universal Agent Skill (`SKILL.md`)** + **Antigravity Plugin (`plugin.json`)**.
+Package of **DragonDive**'s native **macOS**, **Windows 10/11**, and **Android Phone (ADB)** control capabilities as a standard **MCP Stdio Server (`skydive-agent-mcp`)** + **Universal Agent Skill (`SKILL.md`)** + **Antigravity Plugin (`plugin.json`)**.
 
 Works across **Antigravity**, **Codex CLI**, **Claude Code**, **Cursor**, and **any MCP-compatible agent harness**.
 
@@ -22,7 +22,7 @@ Works across **Antigravity**, **Codex CLI**, **Claude Code**, **Cursor**, and **
 ./plugin/install_plugin.sh --all
 ```
 
-**Windows 10/11 (PowerShell)** (after `windows\install_windows.bat` or `MiniSkydive-Windows-x64-Setup.exe`):
+**Windows 10/11 (PowerShell)** (after `windows\install_windows.bat` or `DragonDive-Windows-x64-Setup.exe`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\plugin\install_plugin.ps1 -Mode all
@@ -35,7 +35,7 @@ powershell -ExecutionPolicy Bypass -File .\plugin\install_plugin.ps1 -Mode all
 {
   "mcpServers": {
     "skydive-computer-use": {
-      "command": "/path/to/MiniSkydive/.venv/bin/skydive-agent-mcp",
+      "command": "/path/to/DragonDive/.venv/bin/skydive-agent-mcp",
       "args": []
     }
   }
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File .\plugin\install_plugin.ps1 -Mode all
 {
   "mcpServers": {
     "skydive-computer-use": {
-      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\MiniSkydive\\.venv\\Scripts\\skydive-agent-mcp.exe",
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\DragonDive\\.venv\\Scripts\\skydive-agent-mcp.exe",
       "args": []
     }
   }
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\plugin\install_plugin.ps1 -Mode all
 **TOML (`~/.codex/config.toml`):**
 ```toml
 [mcp_servers.skydive-computer-use]
-command = "/path/to/MiniSkydive/.venv/bin/skydive-agent-mcp"
+command = "/path/to/DragonDive/.venv/bin/skydive-agent-mcp"
 args = []
 ```
 

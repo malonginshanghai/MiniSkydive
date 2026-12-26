@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a self-contained, zero-download macOS All-in-One .dmg installer for MiniSkydive
+# Build a self-contained, zero-download macOS All-in-One .dmg installer for DragonDive
 # (native Swift app + relocatable standalone Python 3.12 + pre-installed runtime wheels + Silero VAD).
 set -euo pipefail
 
@@ -9,10 +9,10 @@ ROOT="$(cd "$APP_DIR/.." && pwd)"
 
 HOST_ARCH="$(uname -m)"
 ARCH="${SKYDIVE_ARCH:-$HOST_ARCH}"
-VOL_NAME="${SKYDIVE_VOL_NAME:-MiniSkydive}"
-APP_NAME="${SKYDIVE_APP_NAME:-MiniSkydive.app}"
+VOL_NAME="${SKYDIVE_VOL_NAME:-DragonDive}"
+APP_NAME="${SKYDIVE_APP_NAME:-DragonDive.app}"
 OUT_DIR="$ROOT/dist"
-DMG_NAME="${SKYDIVE_DMG_NAME:-MiniSkydive-macOS-${ARCH}.dmg}"
+DMG_NAME="${SKYDIVE_DMG_NAME:-DragonDive-macOS-${ARCH}.dmg}"
 DMG_PATH="$OUT_DIR/$DMG_NAME"
 
 # Only use an explicit Apple Developer ID if provided via SKYDIVE_SIGN_ID;
@@ -28,11 +28,11 @@ else
 fi
 PBS_TARBALL="cpython-${PBS_PYVER}+${PBS_TAG}-${PBS_TRIPLE}-install_only_stripped.tar.gz"
 PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_TAG}/cpython-${PBS_PYVER}%2B${PBS_TAG}-${PBS_TRIPLE}-install_only_stripped.tar.gz"
-CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/miniskydive-build}"
+CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/dragondive-build}"
 CACHED_PBS="$CACHE_DIR/$PBS_TARBALL"
 
 mkdir -p "$OUT_DIR" "$CACHE_DIR"
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/miniskydive-dmg.XXXXXXXX")"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/dragondive-dmg.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
 echo "==> Step 1/5: Building Release app bundle (arch=$ARCH)"
@@ -44,7 +44,7 @@ mkdir -p "$DMG_ROOT"
 
 echo "==> Step 2/5: Staging $APP_NAME with self-contained relocatable Python 3.12 runtime ($PBS_TRIPLE)"
 DEST_APP="$DMG_ROOT/$APP_NAME"
-cp -R "$APP_BUILD_DIR/MiniSkydive.app" "$DEST_APP"
+cp -R "$APP_BUILD_DIR/DragonDive.app" "$DEST_APP"
 
 BACKEND_DIR="$DEST_APP/Contents/Resources/backend"
 mkdir -p "$BACKEND_DIR" "$BACKEND_DIR/models"
@@ -81,7 +81,7 @@ if [ "${SKYDIVE_BUNDLE_SENSEVOICE:-1}" = "1" ]; then
   done
 fi
 
-# Fetch relocatable python-build-standalone tarball once (cached in ~/.cache/miniskydive-build)
+# Fetch relocatable python-build-standalone tarball once (cached in ~/.cache/dragondive-build)
 if [ ! -s "$CACHED_PBS" ]; then
   echo "    Downloading relocatable Python ($PBS_TARBALL)..."
   curl -fL --retry 3 -o "$CACHED_PBS.part" "$PBS_URL"
@@ -146,11 +146,11 @@ find "$BACKEND_DIR/python" -name '*.a' -delete
 "${RUN_PY[@]}" -m compileall -q -f -p / "$BACKEND_DIR/python/lib/python3.12" || true
 
 # Verify relocatability & target architecture: ZERO Mach-O binary may link against /opt/homebrew, /usr/local, or /Users/*,
-# and every Mach-O binary inside MiniSkydive.app MUST support target $ARCH.
+# and every Mach-O binary inside DragonDive.app MUST support target $ARCH.
 echo "==> Step 3/5: Auditing Mach-O architecture ($ARCH), relocatability & signing nested binaries"
-APP_MAIN_ARCHS="$(lipo -archs "$DEST_APP/Contents/MacOS/MiniSkydive")"
+APP_MAIN_ARCHS="$(lipo -archs "$DEST_APP/Contents/MacOS/DragonDive")"
 if ! echo " $APP_MAIN_ARCHS " | grep -q " $ARCH "; then
-  echo "[ERR] Main executable $DEST_APP/Contents/MacOS/MiniSkydive has archs '$APP_MAIN_ARCHS', expected '$ARCH'" >&2
+  echo "[ERR] Main executable $DEST_APP/Contents/MacOS/DragonDive has archs '$APP_MAIN_ARCHS', expected '$ARCH'" >&2
   exit 1
 fi
 while IFS= read -r -d '' f; do
@@ -167,18 +167,18 @@ while IFS= read -r -d '' f; do
       exit 1
     fi
     if [ -n "$SIGN_ID" ]; then
-      codesign --force --options runtime --timestamp --entitlements "$APP_DIR/Resources/MiniSkydive.entitlements" --sign "$SIGN_ID" "$f"
+      codesign --force --options runtime --timestamp --entitlements "$APP_DIR/Resources/DragonDive.entitlements" --sign "$SIGN_ID" "$f"
     else
-      codesign --force --entitlements "$APP_DIR/Resources/MiniSkydive.entitlements" --sign - "$f"
+      codesign --force --entitlements "$APP_DIR/Resources/DragonDive.entitlements" --sign - "$f"
     fi
   fi
 done < <(find "$BACKEND_DIR/python" -type f -print0)
 
 # Sign the outer .app bundle cleanly and verify strict signature + Info.plist
 if [ -n "$SIGN_ID" ]; then
-  codesign --force --options runtime --timestamp --entitlements "$APP_DIR/Resources/MiniSkydive.entitlements" --sign "$SIGN_ID" "$DEST_APP"
+  codesign --force --options runtime --timestamp --entitlements "$APP_DIR/Resources/DragonDive.entitlements" --sign "$SIGN_ID" "$DEST_APP"
 else
-  codesign --force --entitlements "$APP_DIR/Resources/MiniSkydive.entitlements" --sign - "$DEST_APP"
+  codesign --force --entitlements "$APP_DIR/Resources/DragonDive.entitlements" --sign - "$DEST_APP"
 fi
 codesign --verify --deep --strict "$DEST_APP"
 plutil -lint "$DEST_APP/Contents/Info.plist" >/dev/null
@@ -192,14 +192,14 @@ fi
 ln -s /Applications "$DMG_ROOT/Applications"
 
 cat > "$DMG_ROOT/Quick Start.txt" <<'TXT'
-MiniSkydive — You Speak, I Act (macOS 14+)
+DragonDive — You Speak, I Act (macOS 14+)
 ===========================================
 
-1. Drag "MiniSkydive.app" into "Applications".
-2. Open MiniSkydive from Applications:
+1. Drag "DragonDive.app" into "Applications".
+2. Open DragonDive from Applications:
    - Fully self-contained: Python 3.12, Silero VAD, and runtime libraries are
-     pre-bundled inside MiniSkydive.app (no Xcode, no Python install needed).
-   - If macOS Gatekeeper prompts on first launch, right-click MiniSkydive.app
+     pre-bundled inside DragonDive.app (no Xcode, no Python install needed).
+   - If macOS Gatekeeper prompts on first launch, right-click DragonDive.app
      and choose "Open".
 3. Grant macOS permissions when prompted:
    - Screen Recording

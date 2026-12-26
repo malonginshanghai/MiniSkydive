@@ -1,4 +1,4 @@
-"""MiniSkydive Protocol v1 WebSocket bridge (`/v1/session`) for MiniSkydive.app.
+"""DragonDive Protocol v1 WebSocket bridge (`/v1/session`) for DragonDive.app.
 
 Connects the native macOS Swift App shell (ScreenCaptureKit + MicStreamer + native
 Quartz/AX Executor + floating Buddy/HUD overlay) directly to `SkyDiveRuntime`:
@@ -19,6 +19,7 @@ import struct
 import sys
 import time
 import uuid
+from dataclasses import replace
 from io import BytesIO
 from typing import Any
 
@@ -26,6 +27,8 @@ import numpy as np
 from PIL import Image
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .cursor_tasks import CursorTasks, assignments, progress
+from ..agent.tile_player import MAHJONG_APP, tile_hint, tile_limit, tile_resume, tile_voice
 from ..actions.esc_monitor import GlobalEscMonitor
 from ..actions.executor import (
     ActionExecutor,
@@ -39,7 +42,12 @@ from ..actions.executor import (
 from ..actions.multi_cursor import CoordinatedExecutor
 from ..actions.parser import match_instant_clear, match_instant_partial_prep
 from ..agent.runtime import SkyDiveRuntime, _OVERLAY_VERBS
-from ..audio.asr_lexicon import get_lexicon, reconsider_asr_text
+from ..agent.screen_steps import input_guard
+from ..agent.desktop_observation import parse_regions
+from ..agent.intent import answer_only, is_stop_request, voice_clarification
+from ..audio.asr import transcribe_for_session
+from ..audio.asr_correction import correct_asr_text
+from ..audio.asr_lexicon import get_lexicon
 from ..context.history_store import HistoryStore
 from ..llm.realtime_bridge import RealtimeSessionBridge, resolve_realtime_provider
 from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
@@ -47,7 +55,7 @@ from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
 MEDIA_HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive"}
 _VOICE_FILLERS = {
-    "嗯", "啊", "呃", "哦", "唉", "喂", "うん", "ん", "あ",
+    "我", "你", "他", "这个", "然后", "那个", "就是", "嗯", "啊", "呃", "哦", "唉", "喂", "うん", "ん", "あ",
     "uh", "um", "hm", "hmm", "ah", "oh", "okay", "ok", "yeah", "yep", "yes", "no", "can", "too", "p", "a", "i",
 }
 _INCOMPLETE_PARTIAL_PREFIXES = {
@@ -59,7 +67,7 @@ _CJK_OR_LATIN_RE = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 
 def _is_voice_filler(text: str) -> bool:
     cleaned = text.strip().strip("。，！？,.!?…~～、 ")
-    if not cleaned:
+    if not cleaned or re.fullmatch(r"[嗯啊呃哦唉]+", cleaned):
         return True
     if cleaned.lower() in _VOICE_FILLERS:
         return True
@@ -208,7 +216,7 @@ def translate_command_to_skydive(
     coord_space: str = "normalized",
     model_frame: ScreenFrame | None = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """Translate an ActionCommand into MiniSkydive Swift CommandParser grammar.
+    """Translate an ActionCommand into DragonDive Swift CommandParser grammar.
 
     Returns `(wire_line, target_dict)`. `wire_line` is `None` for verbs that should be
     handled locally on the brain side (e.g. `open_app`, `noop`).
@@ -361,9 +369,16 @@ class _SkydiveWireExecutor:
         self._local_macos = MacOSExecutor(coord_space=session.base_runtime.cfg.agent.coord_space)
         self._alt_executors: dict[tuple[str, str], ActionExecutor] = {}
 
+    @property
+    def emits_cursor_position(self) -> bool:
+        # The generic preview assumes a 10000-unit canvas. Native positions
+        # are sent once below in the actual screenshot coordinate space.
+        return self._session.latest_app_frame is not None and "virtual_cursor" in self._session.client_capabilities
+
     def _cursor_meta(self, cmd: ActionCommand) -> dict[str, Any]:
         arb = self._session.runtime.cursor_arbiter
-        cid = arb.assign_cursor(cmd) if len(arb._cursors) > 1 else cmd.args.get("cursor_id")
+        # The arbiter already selected the physical gesture owner before dispatch.
+        cid = cmd.args.get("cursor_id", arb._active_cursor_id)
         cur = arb.cursor_for(cid)
         return {"cursor_id": cur.cursor_id, "label": cur.label, "color": cur.color_css}
 
@@ -385,9 +400,50 @@ class _SkydiveWireExecutor:
             self._alt_executors[key] = ex
         return ex
 
+    async def _preflight(self, cmd: ActionCommand, frame: ScreenFrame | None) -> str | None:
+        # Run here, after any cursor arbitration. Never use an old planning frame
+        # as permission to click the new contents of a window.
+        s = self._session
+        if not frame or not frame.front_window or not s.latest_app_frame:
+            return "missing_focus_frame"
+        current = s.latest_app_frame
+        # Prefer the live feed. A static desktop may stop streaming, in which
+        # case one local pull suffices. Neither path sends a frame to the LLM.
+        if current.ts < frame.ts or time.time() - current.ts > .35 or not current.front_window:
+            start = time.time()
+            current = await s._capture_fresh_frame(s.latest_app_seq + 1, inspect_controls=False)
+            if current is None or current.ts < start or not current.front_window:
+                return "missing_focus_frame"
+        if max(current.width, current.height) > max(frame.width, frame.height):
+            current = await asyncio.to_thread(SkyDiveRuntime._downscale_frame, current, max(frame.width, frame.height))
+        return await asyncio.to_thread(input_guard, frame, current, cmd, s.runtime.cfg.agent.coord_space)
+
+    async def execute_overlay(self, cmd: ActionCommand, frame: ScreenFrame | None, *, record_note: bool = True) -> ActionResult:
+        t0 = time.perf_counter()
+        use_frame = self._session.latest_app_frame or frame
+        payload = _ink_payload(cmd, use_frame, self._session.runtime.cfg.agent.coord_space, model_frame=frame)
+        await self._session.emit("ink.draw", **payload)
+        if record_note and cmd.verb.lower() == "caption":
+            self._session.append_task_note(cmd.args["text"])
+        return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=False)
+
     async def execute(self, cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
         t0 = time.perf_counter()
         verb = cmd.verb.lower()
+
+        if frame and verb in ("click", "double_click", "right_click", "move", "drag", "scroll", "mouse_down", "mouse_up"):
+            if frame.display_id and self._session.display_id and frame.display_id != self._session.display_id:
+                return ActionResult(command=cmd, ok=False, error="display_changed: get a fresh screenshot before clicking")
+            pixel = self._session.runtime.cfg.agent.coord_space == "pixel"
+            max_x, max_y = (frame.width - 1, frame.height - 1) if pixel else (1000, 1000)
+            for suffix in ("1", "2") if verb == "drag" else ("",):
+                try:
+                    x = float(cmd.args["x" + suffix])
+                    y = float(cmd.args["y" + suffix])
+                except (KeyError, TypeError, ValueError):
+                    return ActionResult(command=cmd, ok=False, error="invalid_coordinates")
+                if not (0 <= x <= max_x and 0 <= y <= max_y):
+                    return ActionResult(command=cmd, ok=False, error="target_outside_screenshot")
 
         if verb in ("noop", "escalate"):
             return ActionResult(command=cmd, ok=True, elapsed_ms=0.0, simulated=(self._session.mode == "dry-run"))
@@ -395,12 +451,7 @@ class _SkydiveWireExecutor:
         # Visual-only commands never wait for an OS command acknowledgement,
         # even in dry-run or before the first ScreenCaptureKit frame.
         if verb in _OVERLAY_VERBS:
-            use_frame = self._session.latest_app_frame or frame
-            payload = _ink_payload(cmd, use_frame, self._session.runtime.cfg.agent.coord_space, model_frame=frame)
-            await self._session.emit("ink.draw", **payload)
-            if verb == "caption":
-                self._session.append_task_note(cmd.args["text"])
-            return ActionResult(command=cmd, ok=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0, simulated=False)
+            return await self.execute_overlay(cmd, frame)
 
         if verb == "say":
             text = str(cmd.args.get("text", "")).strip()
@@ -469,6 +520,18 @@ class _SkydiveWireExecutor:
         # Android phone target (ADB) or headless/WebConsole session without an App ScreenCaptureKit stream:
         # execute touch/GUI/keyboard/wait actions directly via the resolved target executor.
         target_kind = self._session._resolved_target()
+        tile_click = cmd.args.get("tile_click") is True
+        if tile_click and (target_kind != "macos" or "tile_click" not in self._session.client_capabilities
+                           or self._session.latest_app_frame is None or self._session.mode != "drive"):
+            return ActionResult(command=cmd, ok=False, error="tile_target_unavailable")
+        if (target_kind == "macos" and self._session.mode != "dry-run"
+                and "front_window" in self._session.client_capabilities and not tile_click
+                and verb in {"click", "right_click", "double_click", "drag", "scroll", "move",
+                             "type", "press", "hotkey"}):
+            error = await self._preflight(cmd, frame)
+            if error:
+                return ActionResult(command=cmd, ok=False, error=error,
+                                    elapsed_ms=(time.perf_counter() - t0) * 1000.0)
         if (target_kind == "android" or self._session.latest_app_frame is None) and (
             verb == "done"
             or (
@@ -498,7 +561,7 @@ class _SkydiveWireExecutor:
         wire_line, target = translate_command_to_skydive(
             cmd,
             use_frame,
-            display_id=self._session.display_id,
+            display_id=frame.display_id if frame and frame.display_id is not None else self._session.display_id,
             coord_space=self._session.runtime.cfg.agent.coord_space,
             model_frame=frame,
         )
@@ -523,13 +586,24 @@ class _SkydiveWireExecutor:
             "frame_seq": self._session.latest_app_seq,
             "mode": self._session.mode,
         }
+        if frame and (target is not None or verb in ("type", "press", "hotkey")):
+            if frame.front_app:
+                item["expected_app"] = frame.front_app
+            if frame.front_window:
+                item["expected_window"] = frame.front_window
         if target is not None:
             item["target"] = target
+            if tile_click:
+                item["tile_click"] = True
+            item["frame_width"], item["frame_height"] = _frame_size(use_frame)
+            if cmd.args.get("target_label"):
+                item["target_label"] = cmd.args["target_label"]
             if (
                 self._session.runtime.cfg.agent.virtual_cursor
                 and "virtual_cursor" in self._session.client_capabilities
                 and self._session._resolved_target() != "android"
             ):
+                item["cursor_id"] = self._cursor_meta(cmd)["cursor_id"]
                 fw, fh = _frame_size(use_frame)
                 tx = int(target.get("x", 0))
                 ty = int(target.get("y", 0))
@@ -545,7 +619,7 @@ class _SkydiveWireExecutor:
                 )
 
         t_dispatch = time.perf_counter()
-        reply = await self._session.request_cmd(cmd_id, item, timeout=30.0)
+        reply = await self._session.request_cmd(cmd_id, item, timeout=1.5 if tile_click else 30.0)
         ack_ms = round((time.perf_counter() - t_dispatch) * 1000.0, 1)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         ok = bool(reply and reply.get("ok") is True)
@@ -558,7 +632,8 @@ class _SkydiveWireExecutor:
         )
         local_fb_ms: float | None = None
 
-        if not ok and err in ("no_frame_mapping", "accessibility_not_granted") and self._session.mode != "dry-run":
+        if (not tile_click and not {"expected_app", "expected_window", "target_label"}.intersection(item) and not ok
+                and err in ("no_frame_mapping", "accessibility_not_granted") and self._session.mode != "dry-run"):
             # App ScreenCaptureKit / Accessibility TCC not granted on ad-hoc bundle -> fall back seamlessly to local executor.
             print(f"[EXEC] App returned {err} for `{cmd.raw}`; falling back to local executor", flush=True)
             t_fb0 = time.perf_counter()
@@ -626,6 +701,7 @@ class SkydiveAppSession:
         self._asr_tasks: set[asyncio.Task[Any]] = set()
         self._asr_in_flight: int = 0
         self._utterance_gen: int = 0
+        self._final_serial = 0
         self._speech_cancel_gen: int = 0
         self._early_dispatch_tasks: set[asyncio.Task[Any]] = set()
         self._partial_asr_task: asyncio.Task[Any] | None = None
@@ -695,6 +771,7 @@ class SkydiveAppSession:
         self.runtime.cursor_arbiter = base_runtime.cursor_arbiter
         self.runtime.executor = CoordinatedExecutor(self._wire_executor, self.runtime.cursor_arbiter)
         self.runtime.on_event(self._on_runtime_event)
+        self.cursor_tasks = CursorTasks(self)
 
     def _now(self) -> float:
         return round(time.monotonic() - self._t0, 6)
@@ -766,7 +843,7 @@ class SkydiveAppSession:
         target = self._resolved_target()
         if target != "android" and self.latest_app_frame is not None:
             f = self.latest_app_frame
-            f = SkyDiveRuntime._downscale_frame(f, max_edge)
+            f = SkyDiveRuntime._downscale_frame(f, max_edge, quality)
             return ScreenFrame(
                 jpeg_bytes=f.jpeg_bytes,
                 width=f.width,
@@ -774,6 +851,10 @@ class SkydiveAppSession:
                 seq=seq,
                 ts=f.ts,
                 mime_type=f.mime_type,
+                display_id=f.display_id or self.display_id or None,
+                front_app=f.front_app,
+                front_window=f.front_window,
+                regions=f.regions,
             )
         can_local = (
             (target == "android")
@@ -796,7 +877,9 @@ class SkydiveAppSession:
         im.save(buf, format="JPEG", quality=60)
         return ScreenFrame(jpeg_bytes=buf.getvalue(), width=896, height=560, seq=seq)
 
-    async def _capture_fresh_frame(self, seq: int) -> ScreenFrame | None:
+    async def _capture_fresh_frame(
+        self, seq: int, *, inspect_controls: bool = True, inspect_text: bool = False,
+    ) -> ScreenFrame | None:
         """Request a pull-based fresh screenshot from the App or connected Android phone."""
         if self.runtime.cfg.agent.dry_run:
             return None
@@ -837,8 +920,10 @@ class SkydiveAppSession:
         fut: asyncio.Future[ScreenFrame | None] = loop.create_future()
         self._fresh_frame_futures[req_id] = fut
         try:
-            await self.emit("media.frame.request", request_id=req_id)
-            fresh = await asyncio.wait_for(fut, timeout=0.9)
+            inspect_controls = inspect_controls and "desktop_observation" in self.client_capabilities
+            await self.emit("media.frame.request", request_id=req_id,
+                            inspect_controls=inspect_controls, inspect_text=inspect_text)
+            fresh = await asyncio.wait_for(fut, timeout=1.45 if inspect_controls else 0.9)
             await self.emit(
                 "frame.confirmed",
                 request_id=req_id,
@@ -952,12 +1037,17 @@ class SkydiveAppSession:
                 await _finalize_rec(self._active_task_id, rec)
                 closed_ids.append(self._active_task_id)
         for tid, rec in list(self._tasks.items()):
-            if tid not in closed_ids and rec.get("state") == "active":
+            if tid not in closed_ids and rec.get("state") == "active" and "cursor_id" not in rec:
                 await _finalize_rec(tid, rec)
         self._active_task_id = None
 
     async def _on_runtime_event(self, ev: EngineEvent) -> None:
         try:
+            record = self._tasks.get(self._active_task_id)
+            fields = progress(ev)
+            if record and fields and any(record.get(k) != v for k, v in fields.items()):
+                record.update(fields)
+                await self.emit("task.updated", **record)
             if ev.type == "task.started":
                 self._step_fast_said = False
                 if ev.data.get("source") == "screen_watch":
@@ -1028,6 +1118,11 @@ class SkydiveAppSession:
                     "error": "error",
                     "stopped": "cancelled",
                 }
+                if record and status == "paused" and ev.data.get("local"):
+                    remaining = tile_limit(record["title"]) - int(ev.data.get("total_steps", 0))
+                    if remaining > 0:
+                        record["remaining_pairs"] = remaining
+                        record["resume_until"] = time.monotonic() + 300
                 mapped_outcome = outcome_map.get(status, status)
                 await self._close_active_tasks(
                     "done" if status == "completed" else "stopped",
@@ -1060,7 +1155,56 @@ class SkydiveAppSession:
         goal = text.strip()
         if not goal:
             return
-        self._watch_paused_by_escape = False
+        if is_stop_request(goal):
+            self._watch_paused_by_escape = True
+            self._discard_pending_speech()
+            if self._realtime is not None:
+                await self._realtime.cancel_current(reason="user_stop")
+            await self.cursor_tasks.stop()
+            await self.runtime.stop_current(reason="user_stop")
+            await self.emit("say", text="已停止当前任务。")
+            return
+        if self._resolved_target() == "macos" and source in ("voice", "text"):
+            front = self.latest_app_frame.front_app if self.latest_app_frame else None
+            previous = self._tasks.get(str(self._task_serial), {})
+            # Bind short follow-ups to the immediately preceding paused board
+            # only. Never restart a cancelled job or extend its requested count.
+            if (tile_resume(goal) and previous.get("outcome") == "paused"
+                    and previous.get("resume_until", 0) > time.monotonic()
+                    and front in (None, MAHJONG_APP) and not self.cursor_tasks.jobs):
+                goal = f"继续消除麻将{previous['remaining_pairs']}对"
+            elif source == "voice":
+                goal = tile_voice(goal, game_active=front == MAHJONG_APP)
+        parts = assignments(goal)
+        tile_game = self._resolved_target() == "macos" and (bool(tile_limit(goal)) or tile_hint(goal))
+        if self._resolved_target() == "macos" and parts and any(tile_limit(part) for _, part in parts):
+            if len(parts) != 1:
+                self.runtime.set_soft_pause(False)
+                self.cursor_tasks.pause(False)
+                await self.emit("say", text="配对期间需要独占牌桌，请单独说“继续消除”。")
+                return
+            goal = parts[0][1]
+            parts = []
+            tile_game = True
+        if (tile_game and self.cursor_tasks.jobs) or (parts and tile_limit(self.runtime._current_goal or "")):
+            self.runtime.set_soft_pause(False)
+            self.cursor_tasks.pause(False)
+            await self.emit("say", text="配对期间需要独占牌桌，请先停止其他任务。")
+            return
+        if self.cursor_tasks.jobs or parts:
+            try:
+                if await self.cursor_tasks.dispatch(goal, source):
+                    self._pending_asr_elapsed_ms = None
+                    return
+            finally:
+                self.runtime.set_soft_pause(False)
+                self.cursor_tasks.pause(False)
+        if source == "voice" and (question := voice_clarification(goal)):
+            self._watch_paused_by_escape = True
+            await self.runtime.stop_current(reason="clarification_needed")
+            await self.emit("say", text=question)
+            return
+        self._watch_paused_by_escape = tile_game
         self._consecutive_watch_noops = 0
         # If an early-action preparatory step from THIS utterance is nearly done, let it land cleanly
         # (up to 0.6s) so its newly opened app/frame is ready for the final utterance.
@@ -1103,7 +1247,7 @@ class SkydiveAppSession:
                 await asyncio.wait_for(self._frame_ready.wait(), timeout=0.4)
             except TimeoutError:
                 pass
-        if self._realtime_active() and source != "voice":
+        if not tile_game and self._realtime_active() and source != "voice":
             await self._ensure_realtime_bridge().submit_text(goal)
             return
         self._task_serial += 1
@@ -1122,13 +1266,16 @@ class SkydiveAppSession:
         self._partial_asr_task = None
 
     def _discard_pending_speech(self) -> None:
+        self.cursor_tasks.paused = False
         self._speech_cancel_gen += 1
         self._utterance_gen += 1
         self._cancel_partial_asr()
         self._ptt_audio.clear()
+        self._utterance_partials.clear()
         self.runtime.vad.reset()
         for task in self._asr_tasks | self._early_dispatch_tasks:
-            task.cancel()
+            if task is not asyncio.current_task():
+                task.cancel()
 
     def _spawn_partial_asr_job(self, pcm16k: bytes, gen: int) -> None:
         if self._partial_asr_task is not None and not self._partial_asr_task.done():
@@ -1138,10 +1285,10 @@ class SkydiveAppSession:
 
         async def _run_partial() -> None:
             try:
-                asr_ev = await self.runtime.asr.transcribe(pcm16k, 16000)
+                asr_ev = await transcribe_for_session(self.runtime.asr, pcm16k, self.runtime.cfg.vad.sample_rate)
                 if gen != self._utterance_gen or not self.runtime.vad.in_speech:
                     return
-                partial = asr_ev.text.strip()
+                partial = correct_asr_text(asr_ev.text, learn=False)
                 if not partial or _is_voice_filler(partial) or partial == self._last_partial_text:
                     return
                 self._last_partial_text = partial
@@ -1152,10 +1299,14 @@ class SkydiveAppSession:
                 print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms -> {partial!r}", flush=True)
                 await self.emit("live.transcript", role="user", text=partial, final=False)
 
+                if self.cursor_tasks.jobs or assignments(partial) or "分别" in partial or "并行" in partial:
+                    return
                 cleaned_len = len(partial.strip("。，！？,.!?…~～、 "))
                 cfg_a = self.runtime.cfg.agent
                 has_instant = match_instant_partial_prep(partial, target=self._resolved_target()) is not None
-                if cfg_a.early_action_on_partial and (
+                if not cfg_a.early_action_on_partial or answer_only(partial) or is_stop_request(partial) or voice_clarification(partial):
+                    return
+                if (
                     has_instant
                     or _should_speculate_partial(
                         cfg_a,
@@ -1173,7 +1324,7 @@ class SkydiveAppSession:
                     else:
                         async def _dispatch_early(p_text: str) -> None:
                             try:
-                                if cancel_gen != self._speech_cancel_gen:
+                                if cancel_gen != self._speech_cancel_gen or gen != self._utterance_gen:
                                     return
                                 res = await self.runtime.submit_partial_speech(p_text, wait=False)
                                 if res.get("status") in ("early_acted", "early_started"):
@@ -1199,30 +1350,30 @@ class SkydiveAppSession:
 
     def _spawn_asr_job(self, pcm16k: bytes) -> None:
         self._asr_in_flight += 1
+        self._final_serial += 1
+        serial = self._final_serial
+        partials, self._utterance_partials = self._utterance_partials[:], []
         cancel_gen = self._speech_cancel_gen
+        gen = self._utterance_gen
+
+        def current() -> bool:
+            return (cancel_gen == self._speech_cancel_gen and serial == self._final_serial
+                    and gen == self._utterance_gen)
 
         async def _run() -> None:
             try:
-                asr_ev = await self.runtime.asr.transcribe(pcm16k, 16000)
-                if cancel_gen != self._speech_cancel_gen:
+                asr_ev = await transcribe_for_session(self.runtime.asr, pcm16k, self.runtime.cfg.vad.sample_rate)
+                if not current():
                     return
-                transcript = asr_ev.text.strip()
-                reconsidered = reconsider_asr_text(
-                    transcript,
-                    self._utterance_partials,
-                    get_lexicon(getattr(self.runtime.cfg.asr, "lexicon_path", "")),
+                transcript = correct_asr_text(
+                    asr_ev.text, hints=partials,
+                    lexicon=get_lexicon(self.runtime.cfg.asr.lexicon_path),
                 )
-                if reconsidered != transcript:
-                    print(
-                        f"[ASR LEXICON] {transcript!r} -> {reconsidered!r} (partials: {self._utterance_partials[-3:]!r})",
-                        flush=True,
-                    )
-                    transcript = reconsidered
                 print(f"[ASR] {asr_ev.elapsed_ms:.0f}ms -> {transcript!r}", flush=True)
-                if transcript and not _is_voice_filler(transcript):
+                if transcript and not _is_voice_filler(transcript) and not _is_incomplete_partial_prefix(transcript):
                     self._pending_asr_elapsed_ms = float(asr_ev.elapsed_ms)
                     await self.emit("live.transcript", role="user", text=transcript, final=True)
-                    if cancel_gen == self._speech_cancel_gen:
+                    if current():
                         await self._start_task(transcript, source="voice")
                 else:
                     if transcript:
@@ -1230,7 +1381,7 @@ class SkydiveAppSession:
                     self.runtime.set_soft_pause(False)
                     await self.set_label("Listening" if self.live_on else "Idle")
             except Exception as exc:
-                if cancel_gen != self._speech_cancel_gen:
+                if not current():
                     return
                 self.runtime.set_soft_pause(False)
                 print(f"[ASR ERROR] {exc}", flush=True)
@@ -1242,6 +1393,8 @@ class SkydiveAppSession:
                 await self.set_label("Listening" if self.live_on else "Idle")
 
         def done(task: asyncio.Task[Any]) -> None:
+            if current():
+                self.cursor_tasks.pause(False)
             self._asr_tasks.discard(task)
             self._asr_in_flight -= 1
 
@@ -1306,6 +1459,7 @@ class SkydiveAppSession:
                         self._cancel_partial_asr()
                         print(f"[VAD] speech_start prob={ev.speech_prob}", flush=True)
                         # Instantly soft-pause pending GUI clicks (both user tasks and proactive screen watch!)
+                        self.cursor_tasks.pause(True)
                         if self.runtime._state in ("running", "watching"):
                             self.runtime.set_soft_pause(True)
                         await self.emit("live.activity", who="user", active=True)
@@ -1350,6 +1504,8 @@ class SkydiveAppSession:
             caps = d.get("capabilities")
             if isinstance(caps, list):
                 self.client_capabilities = {str(c) for c in caps if isinstance(c, str)}
+                self.runtime.native_front_check = "front_app" in self.client_capabilities
+                self.runtime.native_observation = "desktop_observation" in self.client_capabilities
             if isinstance(d.get("live"), bool):
                 self.live_on = d["live"]
                 if not self.live_on:
@@ -1373,7 +1529,12 @@ class SkydiveAppSession:
             if frame is None:
                 return
             if isinstance(d.get("display"), int):
-                self.display_id = d["display"]
+                frame = replace(frame, display_id=d["display"], front_app=d.get("front_app") or None,
+                                front_window=d.get("front_window") or None)
+                self._app_frames_by_seq[frame.seq] = frame
+                if frame.seq == self.latest_app_seq:
+                    self.display_id = d["display"]
+                    self.latest_app_frame = frame
             if self._realtime_active():
                 if self.live_on:
                     await self._ensure_realtime_bridge().push_frame(
@@ -1394,6 +1555,13 @@ class SkydiveAppSession:
                     frame = self._app_frames_by_seq.pop(seq_num, None)
                     if frame is None and self.latest_app_seq == seq_num:
                         frame = self.latest_app_frame
+                if frame and isinstance(d.get("display"), int):
+                    frame = replace(frame, display_id=d["display"], front_app=d.get("front_app") or None,
+                                    front_window=d.get("front_window") or None,
+                                    regions=parse_regions(d.get("regions")))
+                    if frame.seq == self.latest_app_seq:
+                        self.display_id = d["display"]
+                        self.latest_app_frame = frame
                 fut.set_result(frame)
             return
 
@@ -1402,6 +1570,7 @@ class SkydiveAppSession:
             if "drive_consent" in d:
                 self.drive_consent = d["drive_consent"] is True
                 if not self.drive_consent and self.mode == "drive":
+                    await self.cursor_tasks.stop(reason="drive_consent_revoked")
                     await self.runtime.stop_current(reason="drive_consent_revoked")
                     self.mode = "dry-run"
                     self.runtime.cfg.agent.dry_run = True
@@ -1410,6 +1579,7 @@ class SkydiveAppSession:
         if etype == "input.text.append":
             text = str(d.get("text") or "").strip()
             if text:
+                self._discard_pending_speech()
                 await self._start_task(text, source="text")
             return
 
@@ -1442,6 +1612,8 @@ class SkydiveAppSession:
         if etype == "live.stop":
             self.live_on = False
             self._discard_pending_speech()
+            self.runtime.set_soft_pause(False)
+            self.cursor_tasks.pause(False)
             if self._realtime is not None:
                 await self._realtime.cancel_current(reason="live_stop")
             if self.runtime._state == "watching":
@@ -1472,6 +1644,7 @@ class SkydiveAppSession:
             self._watch_paused_by_escape = True
             if self._realtime is not None:
                 await self._realtime.cancel_current(reason=f"nack:{scope}")
+            await self.cursor_tasks.stop(reason=f"nack:{scope}")
             await self.runtime.stop_current(reason=f"nack:{scope}")
             await self._close_active_tasks("stopped", outcome="cancelled", reason=f"nack:{scope}")
             if scope == "escape":
@@ -1489,12 +1662,14 @@ class SkydiveAppSession:
             rec = self._tasks.get(tid)
             if not rec:
                 return
-            await self.runtime.stop_current(reason=etype)
             if etype == "task.activate":
-                await self._start_task(rec["title"], source="task_reactivate")
-            else:
-                rec["state"] = "stopped" if etype == "task.dismiss" else "done"
-                await self.emit("task.updated", **rec)
+                if rec.get("state") != "active":
+                    prefix = f"M{rec['cursor_id'] + 1}: " if "cursor_id" in rec else ""
+                    await self._start_task(prefix + rec["title"], source="task_reactivate")
+            elif "cursor_id" in rec:
+                await self.cursor_tasks.stop(tid, reason=etype)
+            elif tid == self._active_task_id:
+                await self.runtime.stop_current(reason=etype)
             return
 
     async def _maybe_trigger_screen_watch(
@@ -1528,17 +1703,23 @@ class SkydiveAppSession:
 
         # Active task: stream changed live frames at fast cadence (~6.5 FPS) into `wait` wakeup
         # and slow-thinking background frame archival without throttling to idle's slower interval.
-        if not self.runtime.is_idle:
+        if not self.runtime.is_idle or self.cursor_tasks.jobs:
             if ratio < ag.active_stream_min_change_ratio:
                 return
             if (now - self._last_live_frame_push_at) < ag.active_stream_min_interval_s:
                 return
             self._last_live_frame_push_at = now
-            self.runtime.push_live_stream_update(frame=watch_frame, change_ratio=ratio)
+            for job in self.cursor_tasks.jobs.values():
+                if job.runtime:
+                    job.runtime.push_live_stream_update(frame=watch_frame, change_ratio=ratio)
+            if not self.runtime.is_idle:
+                self.runtime.push_live_stream_update(frame=watch_frame, change_ratio=ratio)
             return
 
         # Idle proactive screen watch: keep quiet unless Live is ON and change exceeds idle threshold.
         if not ag.proactive_screen_watch or not self.live_on or self._watch_paused_by_escape:
+            return
+        if ag.watch_requires_request and not self.runtime._active_watch_items:
             return
         # Stream (re)connect baseline: the first frame of a capture stream (seq<=1, or a stream whose
         # seq jumped backwards after reconnect) always reports ~100% change against "no previous frame".
@@ -1564,6 +1745,10 @@ class SkydiveAppSession:
                     height=compact.height,
                     seq=self.runtime._frame_seq,
                     ts=compact.ts,
+                    display_id=compact.display_id,
+                    front_app=compact.front_app,
+                    front_window=compact.front_window,
+                    regions=compact.regions,
                     mime_type=compact.mime_type,
                 )
                 try:
@@ -1602,7 +1787,7 @@ class SkydiveAppSession:
     ) -> tuple[np.ndarray, list[int], int, int, float]:
         """Compute changed bounding rect `[x, y, w, h]` AND true changed tile ratio `0.0...1.0`
         on a 64x36 grayscale grid while masking out row 0 (menu bar clock) and the bottom-center
-        Floating Companion Bar area so MiniSkydive's own reply popups never self-trigger.
+        Floating Companion Bar area so DragonDive's own reply popups never self-trigger.
         """
         gw, gh = 64, 36
         with Image.open(BytesIO(jpeg_bytes)) as im:
@@ -1637,6 +1822,9 @@ class SkydiveAppSession:
         while True:
             await asyncio.sleep(0.65)
             if not self.live_on or self.mode == "dry-run" or self.runtime.cfg.agent.dry_run:
+                continue
+            if (ag.watch_requires_request and self.runtime.is_idle and not self.cursor_tasks.jobs
+                    and not self.runtime._active_watch_items):
                 continue
             # Do not compete with slow-thinking frame recorder; only poll when idle or waiting in fast stream
             if not self.runtime.is_idle and not getattr(self.runtime, "_waiting_for_stream", False):
@@ -1678,7 +1866,7 @@ class SkydiveAppSession:
 
     def _on_global_esc(self, is_double: bool) -> None:
         """Called on the asyncio loop when the user presses physical Esc on macOS."""
-        busy = (not self.runtime.is_idle) or (self._asr_in_flight > 0)
+        busy = bool(self.cursor_tasks.jobs) or (not self.runtime.is_idle) or (self._asr_in_flight > 0)
         if not busy and not is_double:
             return
         print(f"[ESC] Physical {'double-' if is_double else ''}Esc detected -> stopping immediately", flush=True)
@@ -1689,8 +1877,10 @@ class SkydiveAppSession:
         self._discard_pending_speech()
         if self._realtime is not None:
             await self._realtime.cancel_current(reason="user_esc")
-        await self.runtime.stop_current(reason="user_esc")
-        await self._close_active_tasks("stopped", outcome="cancelled", reason="user_double_esc" if is_double else "user_esc")
+        await self.cursor_tasks.stop(reason="user_esc")
+        reason = "user_double_esc" if is_double else "user_esc"
+        await self.runtime.stop_current(reason=reason)
+        await self._close_active_tasks("stopped", outcome="cancelled", reason=reason)
         if is_double:
             if self.live_on:
                 self.live_on = False
@@ -1733,6 +1923,7 @@ class SkydiveAppSession:
             if self._realtime is not None:
                 await self._realtime.aclose()
                 self._realtime = None
+            await self.cursor_tasks.stop(reason="disconnect")
             await self.runtime.aclose()
             for fut in self._pending.values():
                 if not fut.done():

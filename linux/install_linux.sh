@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-step setup for MiniSkydive on Linux (Ubuntu / Debian / Fedora / Arch).
+# One-step setup for DragonDive on Linux (Ubuntu / Debian / Fedora / Arch).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +10,7 @@ if [ -f "$ROOT/runtime/bootstrap.sh" ]; then
   exec bash "$ROOT/runtime/bootstrap.sh"
 fi
 
-echo "==> Setting up MiniSkydive Linux virtual environment..."
+echo "==> Setting up DragonDive Linux virtual environment..."
 PYTHON_BIN=""
 for cand in python3.12 python3.11 python3; do
   if command -v "$cand" >/dev/null 2>&1; then
@@ -49,5 +49,5 @@ print('[OK] Local VAD backend ready:', vad.backend_name)
 "
 fi
 
-date -Iseconds > "$ROOT/.venv/.miniskydive_linux_ready"
-echo "[OK] MiniSkydive Linux environment ready."
+date -Iseconds > "$ROOT/.venv/.dragondive_linux_ready"
+echo "[OK] DragonDive Linux environment ready."

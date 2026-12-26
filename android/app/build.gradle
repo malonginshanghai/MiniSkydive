@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace 'ai.miniskydive.app'
+    namespace 'ai.dragondive.app'
     compileSdk 34
 
     defaultConfig {
-        applicationId "ai.miniskydive.app"
+        applicationId "ai.dragondive.app"
         minSdk 30
         targetSdk 34
         versionCode 1
@@ -24,12 +24,12 @@ android {
 
     signingConfigs {
         release {
-            def ksFile = file("../keystore/miniskydive-release.jks")
+            def ksFile = file("../keystore/dragondive-release.jks")
             if (ksFile.exists()) {
                 storeFile ksFile
-                storePassword "miniskydive"
-                keyAlias "miniskydive"
-                keyPassword "miniskydive"
+                storePassword "dragondive"
+                keyAlias "dragondive"
+                keyPassword "dragondive"
                 enableV1Signing true
                 enableV2Signing true
                 enableV3Signing true
@@ -41,7 +41,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            def ksFile = file("../keystore/miniskydive-release.jks")
+            def ksFile = file("../keystore/dragondive-release.jks")
             if (ksFile.exists()) {
                 signingConfig signingConfigs.release
             }

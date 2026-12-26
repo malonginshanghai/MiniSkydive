@@ -38,19 +38,19 @@ func makeZip(t *testing.T, entries map[string]string) []byte {
 
 func TestExtractZipSafelyAndStripPrefix(t *testing.T) {
 	raw := makeZip(t, map[string]string{
-		"MiniSkydive-Windows/config.toml":                "[server]\nport = 8790\n",
-		"MiniSkydive-Windows/windows/miniskydive_win.py": "print('ok')\n",
-		"MiniSkydive-Windows/MiniSkydive.exe":            "MZ-fake",
+		"DragonDive-Windows/config.toml":                "[server]\nport = 8790\n",
+		"DragonDive-Windows/windows/dragondive_win.py": "print('ok')\n",
+		"DragonDive-Windows/DragonDive.exe":            "MZ-fake",
 	})
 	dest := t.TempDir()
-	n, err := ExtractZipSafely(raw, dest, "MiniSkydive-Windows/")
+	n, err := ExtractZipSafely(raw, dest, "DragonDive-Windows/")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if n != 3 {
 		t.Fatalf("expected 3 extracted files, got %d", n)
 	}
-	data, err := os.ReadFile(filepath.Join(dest, "windows", "miniskydive_win.py"))
+	data, err := os.ReadFile(filepath.Join(dest, "windows", "dragondive_win.py"))
 	if err != nil || string(data) != "print('ok')\n" {
 		t.Fatalf("extracted file mismatch: %v / %q", err, string(data))
 	}
@@ -58,10 +58,10 @@ func TestExtractZipSafelyAndStripPrefix(t *testing.T) {
 
 func TestExtractZipRejectsZipSlip(t *testing.T) {
 	evil := makeZip(t, map[string]string{
-		"MiniSkydive-Windows/../../evil.bat": "del *.*",
+		"DragonDive-Windows/../../evil.bat": "del *.*",
 	})
 	dest := t.TempDir()
-	if _, err := ExtractZipSafely(evil, dest, "MiniSkydive-Windows/"); err == nil {
+	if _, err := ExtractZipSafely(evil, dest, "DragonDive-Windows/"); err == nil {
 		t.Fatal("expected zip-slip path traversal to be rejected")
 	}
 }
@@ -93,7 +93,7 @@ func TestIsHealthyRejectsUnrelatedHTTP200Service(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if IsHealthyMiniSkydive(srv.URL+"/health", 500*time.Millisecond) {
+	if IsHealthyDragonDive(srv.URL+"/health", 500*time.Millisecond) {
 		t.Fatal("expected unrelated HTML 200 response on /health to be rejected")
 	}
 }
@@ -134,14 +134,14 @@ func TestSelectRuntimePortFallsBackWhenPreferredOccupied(t *testing.T) {
 		t.Fatalf("SelectRuntimePort failed: %v", selErr)
 	}
 	if alreadyRunning {
-		t.Fatal("expected occupied non-MiniSkydive socket not to report alreadyRunning")
+		t.Fatal("expected occupied non-DragonDive socket not to report alreadyRunning")
 	}
 	if selected == occupiedPort || selected <= 0 {
 		t.Fatalf("expected fallback port != %d, got %d", occupiedPort, selected)
 	}
 }
 
-func TestSelectRuntimePortReusesExistingHealthyMiniSkydive(t *testing.T) {
+func TestSelectRuntimePortReusesExistingHealthyDragonDive(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen 127.0.0.1:0: %v", err)
@@ -165,24 +165,24 @@ func TestSelectRuntimePortReusesExistingHealthyMiniSkydive(t *testing.T) {
 		t.Fatalf("SelectRuntimePort failed: %v", selErr)
 	}
 	if !alreadyRunning || selected != port {
-		t.Fatalf("expected existing MiniSkydive port %d (alreadyRunning=true), got port=%d alreadyRunning=%v", port, selected, alreadyRunning)
+		t.Fatalf("expected existing DragonDive port %d (alreadyRunning=true), got port=%d alreadyRunning=%v", port, selected, alreadyRunning)
 	}
 }
 
 func TestBuildBrainClientArgsAndPythonEnv(t *testing.T) {
-	bArgs := BuildBrainArgs(`C:\MiniSkydive`, "android", 8791)
+	bArgs := BuildBrainArgs(`C:\DragonDive`, "android", 8791)
 	if len(bArgs) != 12 || bArgs[6] != "android" || bArgs[11] != "8791" {
 		t.Fatalf("unexpected brain args: %#v", bArgs)
 	}
-	cArgsShared := BuildClientArgs(`C:\MiniSkydive`, 8791, false)
+	cArgsShared := BuildClientArgs(`C:\DragonDive`, 8791, false)
 	if len(cArgsShared) != 3 || cArgsShared[2] != "ws://127.0.0.1:8791/v1/session" {
 		t.Fatalf("unexpected shared client args: %#v", cArgsShared)
 	}
-	cArgsOwned := BuildClientArgs(`C:\MiniSkydive`, 8791, true)
+	cArgsOwned := BuildClientArgs(`C:\DragonDive`, 8791, true)
 	if len(cArgsOwned) != 4 || cArgsOwned[3] != "--owns-backend" {
 		t.Fatalf("unexpected owned client args: %#v", cArgsOwned)
 	}
-	env := strings.Join(BuildPythonEnv(`C:\MiniSkydive`), "\n")
+	env := strings.Join(BuildPythonEnv(`C:\DragonDive`), "\n")
 	if !strings.Contains(env, "PYTHONPATH=") || !strings.Contains(env, "NO_PROXY=127.0.0.1,localhost,::1") {
 		t.Fatalf("expected PYTHONPATH and NO_PROXY in BuildPythonEnv, got:\n%s", env)
 	}
@@ -207,9 +207,9 @@ func TestWaitForHealthTimeoutReturnsFalseAndReadLogTail(t *testing.T) {
 }
 
 func TestLivePythonBrainStartupWithPortConflictFallback(t *testing.T) {
-	pyBin := strings.TrimSpace(os.Getenv("MINISKYDIVE_TEST_PYTHON"))
+	pyBin := strings.TrimSpace(os.Getenv("DRAGONDIVE_TEST_PYTHON"))
 	if pyBin == "" {
-		t.Skip("MINISKYDIVE_TEST_PYTHON not set; skipping live Python brain integration test")
+		t.Skip("DRAGONDIVE_TEST_PYTHON not set; skipping live Python brain integration test")
 	}
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -268,7 +268,7 @@ func TestLivePythonBrainStartupWithPortConflictFallback(t *testing.T) {
 		t.Fatalf("live Python brain failed to become ready on fallback port %d: %v\nbrain.log:\n%s", activePort, err, ReadLogTail(logPath, 1200))
 	}
 	logTail := ReadLogTail(logPath, 1200)
-	if !strings.Contains(logTail, "[MiniSkydive] Booting local runtime") {
+	if !strings.Contains(logTail, "[DragonDive] Booting local runtime") {
 		t.Fatalf("expected immediate boot heartbeat in brain.log, got:\n%s", logTail)
 	}
 }

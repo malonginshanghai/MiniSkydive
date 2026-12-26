@@ -41,6 +41,42 @@ def test_qwen4_and_deepseek_dialects_toggle_thinking_correctly():
     }
 
 
+def test_deepseek_missing_key_blocks_requests_until_reconfigured():
+    calls = []
+
+    def handler(req):
+        calls.append(req.url.host)
+        if req.headers.get("Authorization") != "Bearer test-replacement":
+            return httpx.Response(401, text="sensitive response")
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+
+    async def run():
+        cfg = LLMConfig(base_url="https://api.deepseek.com/v1", model="deepseek-flash", api_key_cleared=True)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            llm = UnifiedDualModeLLM(cfg, http_client=http)
+            assert await llm.detect_max_model_len() is None
+            with pytest.raises(RuntimeError, match="缺少 DeepSeek API Key"):
+                await anext(llm.stream_fast_action([]))
+            with pytest.raises(RuntimeError, match="缺少 DeepSeek API Key"):
+                await llm.reflect_low_thinking([])
+            assert not calls
+
+            cfg.api_key_cleared = False
+            cfg.api_key_value = "test-invalid"
+            with pytest.raises(RuntimeError, match="401") as err:
+                await anext(llm.stream_fast_action([]))
+            assert "sensitive response" not in str(err.value)
+            cfg.api_key_value = "test-replacement"
+            assert [chunk async for chunk in llm.stream_fast_action([])] == ["ok"]
+            assert calls == ["api.deepseek.com"] * 2
+
+            cfg.base_url = "http://localhost:8080/api.deepseek.com"
+            cfg.api_key_cleared = True
+            assert "Authorization" not in llm._headers()
+
+    asyncio.run(run())
+
+
 def test_sse_stream_and_low_reflection_mock_transport():
     def handler(req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content.decode())
@@ -291,7 +327,7 @@ def test_real_local_sensevoice_if_model_cached() -> None:
 def test_app_bundle_config_redirects_runs_dir_outside_readonly_bundle(tmp_path: Path) -> None:
     from skydive_agent.config import load_config
 
-    bundle_backend = tmp_path / "MiniSkydive.app" / "Contents" / "Resources" / "backend"
+    bundle_backend = tmp_path / "DragonDive.app" / "Contents" / "Resources" / "backend"
     bundle_backend.mkdir(parents=True)
     cfg_file = bundle_backend / "config.toml"
     cfg_file.write_text('[context]\nruns_dir = "runs"\n', encoding="utf-8")
@@ -807,3 +843,36 @@ def test_stop_cancels_queued_partial_before_it_is_resubmitted(tmp_path: Path) ->
         await rt.aclose()
 
     asyncio.run(_run())
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_protocol_disconnect_retries_only_before_output(partial):
+    attempts = []
+
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            if partial:
+                yield b'data: {"choices":[{"delta":{"content":"click 10 "}}]}\n\n'
+            raise httpx.RemoteProtocolError("connection closed")
+
+    def handle(request):
+        if request.method == "GET":
+            return httpx.Response(404)
+        attempts.append(request.method)
+        if len(attempts) == 1:
+            return httpx.Response(200, stream=Broken())
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n')
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            llm = UnifiedDualModeLLM(LLMConfig(), http_client=http)
+            stream = llm.stream_fast_action([])
+            if partial:
+                assert await anext(stream) == "click 10 "
+                with pytest.raises(httpx.RemoteProtocolError):
+                    await anext(stream)
+                assert len(attempts) == 1
+            else:
+                assert [c async for c in stream] == ["done"]
+                assert len(attempts) == 2
+    asyncio.run(run())

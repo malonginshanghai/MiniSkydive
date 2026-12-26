@@ -1,4 +1,4 @@
-# MiniSkydive configuration
+# DragonDive configuration
 # Compatible with any OpenAI-style Vision LLM API and ASR endpoint.
 # Every URL, model, and API token below can be set here, via `.env.local`,
 # via `POST /v1/config`, or directly inside the macOS App UI.
@@ -17,7 +17,7 @@ reflect_max_tokens = 6144
 reflect_reasoning_effort = "minimal"
 
 [context]
-max_tokens = 131072  # 128K window (auto-clamps to server max_model_len if smaller)
+max_tokens = 32768  # Summarize older turns sooner on metered cloud models.
 reserve_output_tokens = 4096
 # Pure append-only until crossing threshold -> 100% KV-cache prefix hit!
 # Once full (or right after model finishes outputting above 85%), compact older history into a summary,
@@ -32,7 +32,7 @@ prefill_on_rollover = true
 image_token_estimate = 900
 # Speed: only the newest N screenshots are uploaded per request (older ones become text
 # placeholders). Set 0 to upload every historical screenshot (best for local prefix-cached servers).
-max_history_images = 3
+max_history_images = 2
 runs_dir = "runs"
 
 [vad]
@@ -43,7 +43,9 @@ frame_ms = 30
 speech_dbfs = -50.0
 silero_threshold = 0.50
 start_ms = 90
-hangover_ms = 450
+# Keep weak initial syllables and allow natural pauses in Mandarin.
+pre_roll_ms = 160
+hangover_ms = 620
 streaming_partial = true
 partial_min_ms = 300
 partial_interval_ms = 250
@@ -59,7 +61,8 @@ language = "zh"
 
 [agent]
 max_steps_per_task = 36
-fast_burst_max_steps = 12
+fast_burst_max_steps = 6
+verify_each_action = true  # Plan only from the screen after the previous action.
 reflect_mode = "fast"  # "always" | "smart" | "fast" (skip slow verify after a clean `done` on a fresh screenshot)
 coord_space = "pixel"
 dry_run = false
@@ -73,7 +76,8 @@ post_action_settle_ms = 100
 fast_timing_log = true
 # Local workflow replay: repeated instructions on the same screen state replay the
 # recorded action chain locally with zero model calls (verified by screen fingerprint).
-workflow_cache_enabled = true
+# Prefer fresh grounding over replay for this desktop. Existing entries are preserved.
+workflow_cache_enabled = false
 workflow_cache_goal_similarity = 0.92
 workflow_cache_start_similarity = 0.93
 workflow_cache_final_similarity = 0.88
@@ -81,21 +85,23 @@ post_action_fresh_timeout_ms = 400
 auto_capture_screen = true
 # Continuous visual screen-change trigger (audio + vision dual-driven)
 proactive_screen_watch = true
+watch_requires_request = true  # Only after an explicit monitoring task.
 watch_min_interval_s = 0.6
 watch_min_change_ratio = 0.03
 watch_post_action_cooldown_s = 0.8
 active_stream_min_interval_s = 0.12
 active_stream_min_change_ratio = 0.012
-think_frame_interval_ms = 220
-watch_max_edge = 1280
-jpeg_quality = 55
+think_frame_interval_ms = 360
+watch_max_edge = 1600
+jpeg_quality = 75
 # Streaming partial-speech speculative early action (start safe prep before user finishes speaking)
 # Token-saving gates: only long, action-cue partials (open/click/fill/...) spend a speculative LLM call.
-early_action_on_partial = true
+# Show live captions, dispatch only the final request.
+early_action_on_partial = false
 early_action_min_chars = 8
 early_action_max_per_utterance = 3
 early_action_cue_gate = true
 # Slow-model memory interval recall & controlled bash tool
 allow_slow_bash = true
 slow_bash_timeout_s = 30.0
-slow_max_tool_rounds = 12
+slow_max_tool_rounds = 3

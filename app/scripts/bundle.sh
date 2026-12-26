@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build MiniSkydive.app into app/build/ and register the local Python brain path.
+# Build DragonDive.app into app/build/ and register the local Python brain path.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT="$(cd .. && pwd)"
@@ -19,8 +19,8 @@ mkdir -p "$OUT"
 stage="$(mktemp -d "$OUT/.bundle.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 build_with_swiftpm() {
-  echo "==> Building MiniSkydiveApp with SwiftPM ($CONFIG, arch=$ARCH)"
-  swift build --disable-sandbox -c "$CONFIG" --arch "$ARCH" --product MiniSkydiveApp &&
+  echo "==> Building DragonDiveApp with SwiftPM ($CONFIG, arch=$ARCH)"
+  swift build --disable-sandbox -c "$CONFIG" --arch "$ARCH" --product DragonDiveApp &&
     BIN="$(swift build --disable-sandbox -c "$CONFIG" --arch "$ARCH" --show-bin-path)"
 }
 
@@ -34,10 +34,10 @@ else
       cat "$stage/swiftpm.log" >&2
     fi
   fi
-  echo "==> Building MiniSkydiveApp with swiftc ($CONFIG, arch=$ARCH)"
+  echo "==> Building DragonDiveApp with swiftc ($CONFIG, arch=$ARCH)"
   BIN="$stage"
   target="${ARCH}-apple-macosx13.0"
-  SDKROOT="$(xcrun --show-sdk-path)"
+  SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}"
   # CLT can have a newer, incompatible beta SDK next to its supported SDK.
   # Use the toolchain's default symlink if xcrun selected that newer SDK.
   default_sdk="$(dirname "$SDKROOT")/MacOSX.sdk"
@@ -53,24 +53,24 @@ else
     flags+=(-O)
   fi
   shopt -s nullglob
-  for module in MiniSkydiveKit; do
+  for module in DragonDiveKit; do
     echo "==> Compiling $module"
     swiftc "${flags[@]}" -module-name "$module" -parse-as-library \
       -emit-module -emit-module-path "$BIN/$module.swiftmodule" \
       -emit-library -static -o "$BIN/lib$module.a" Sources/"$module"/*/*.swift
   done
-  swiftc "${flags[@]}" -module-name MiniSkydiveApp Sources/MiniSkydiveApp/*.swift \
-    -L "$BIN" -lMiniSkydiveKit -framework ScreenCaptureKit \
+  swiftc "${flags[@]}" -module-name DragonDiveApp Sources/DragonDiveApp/*.swift \
+    -L "$BIN" -lDragonDiveKit -framework ScreenCaptureKit \
     -framework AVFoundation -framework ApplicationServices -framework AppKit \
     -framework Carbon -framework Security -framework Metal -framework MetalKit \
-    -framework QuartzCore -framework CoreText -framework NaturalLanguage -o "$BIN/MiniSkydiveApp"
+    -framework QuartzCore -framework CoreText -framework NaturalLanguage -o "$BIN/DragonDiveApp"
 fi
 
-APP="$OUT/MiniSkydive.app"
+APP="$OUT/DragonDive.app"
 rm -rf "$APP" "$OUT/Skydive-Agent.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/MiniSkydiveApp" "$APP/Contents/MacOS/MiniSkydive"
-cp "Resources/MiniSkydive-Info.plist" "$APP/Contents/Info.plist"
+cp "$BIN/DragonDiveApp" "$APP/Contents/MacOS/DragonDive"
+cp "Resources/DragonDive-Info.plist" "$APP/Contents/Info.plist"
 if [ ! -f "Resources/AppIcon.icns" ] && [ -x "$ROOT/.venv/bin/python" ]; then
   "$ROOT/.venv/bin/python" "scripts/make_icon.py"
 fi
@@ -83,14 +83,14 @@ fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 if [ -n "$SIGN_ID" ]; then
-  codesign --force --options runtime --timestamp --entitlements "Resources/MiniSkydive.entitlements" --sign "$SIGN_ID" "$APP"
+  codesign --force --options runtime --timestamp --entitlements "Resources/DragonDive.entitlements" --sign "$SIGN_ID" "$APP"
 else
-  codesign --force --options runtime --entitlements "Resources/MiniSkydive.entitlements" --sign - "$APP"
+  codesign --force --options runtime --entitlements "Resources/DragonDive.entitlements" --sign - "$APP"
 fi
 codesign --verify --strict "$APP"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Register the project root & venv Python so MiniSkydive.app always finds its brain
+# Register the project root & venv Python so DragonDive.app always finds its brain
 if [ "${SKYDIVE_SKIP_BRAIN_JSON:-0}" != "1" ]; then
   SUPPORT_DIR="$HOME/Library/Application Support/Skydive-Agent"
   mkdir -p "$SUPPORT_DIR"

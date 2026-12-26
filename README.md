@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="https://miniskydive.github.io"><img src="assets/banner.png" width="100%" alt="MiniSkydive — An Open-Source Exploration of OpenAI's Skydive" /></a>
+  <a href="https://miniskydive.github.io"><img src="assets/banner.png" width="100%" alt="DragonDive — An Open-Source Exploration of OpenAI's Skydive" /></a>
   <p><strong>You Speak, I Act</strong> — An open-source Skydive style desktop agent</p>
   <p><strong>macOS · Windows · Linux · Android Phone · MCP/Skill</strong></p>
   <p><sub>💡 <strong>Platform Note:</strong> <strong>macOS</strong> currently delivers the best &amp; complete native experience; other OS builds (<strong>Windows · Linux · Android</strong>) are preview releases for early testing.</sub></p>
@@ -15,7 +15,7 @@
     <br />
     <a href="#open-api-configuration-url-model--token"><img src="https://img.shields.io/badge/API-HTTP%20VLM%20%C2%B7%20OpenAI%20Realtime%20%C2%B7%20Gemini%20Live-334155?style=flat-square" alt="HTTP VLM & Realtime API" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-475569?style=flat-square" alt="Apache-2.0 License" /></a>
-    <a href="#community"><img src="https://img.shields.io/badge/WeChat-Group-07c160?style=flat-square&logo=wechat&logoColor=white" alt="Join the MiniSkydive WeChat group" /></a>
+    <a href="#community"><img src="https://img.shields.io/badge/WeChat-Group-07c160?style=flat-square&logo=wechat&logoColor=white" alt="Join the DragonDive WeChat group" /></a>
   </p>
 
   <p>
@@ -23,12 +23,17 @@
   </p>
 </div>
 
-## This fork · Malong R2
+## This fork · DragonDive R3
 
-**[Download the fork release R2](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r2)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md) | [Release notes](docs/fork-release-notes.md)
+**[Download DragonDive R3](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r3)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md) | [Release notes](docs/fork-release-notes.md)
 
-- R2 additions: **local algorithmic speedups** with zero extra model calls — a self-learning **workflow replay cache** (repeating the same instruction on a visually identical screen replays the recorded action chain in milliseconds, verified by screen fingerprint), plus the **no-thinking DeepSeek fast lane**, **bounded history screenshots**, **multi-action bursts**, **`reflect_mode="fast"`** and **prompt-cache telemetry**. See [Speed Optimizations](#speed-optimizations) and [Local Algorithmic Speedups](#local-algorithmic-speedups) below.
-- Carried over from R1: 1–8 virtual cursors with round-robin gesture scheduling, Mandarin command recognition improvements (audio preprocessing + vocabulary correction), and SOCKS proxy support.
+- **DragonDive R3 — desktop accuracy, grounding and multi-task upgrade** (first release under the DragonDive name; app/UI/scripts/docs renamed from MiniSkydive, Python package `skydive_agent` kept for compatibility):
+  - structured screen evidence from native Accessibility + Vision OCR, named click targets (`click X Y target="..."`), `activate "label"` and `expect_ui` verification; `verify_each_action = true` checks one desktop action at a time on a fresh screenshot;
+  - local intent guards (stop / read-only Q&A / clarification), deterministic single-step app launch, macOS near-speech microphone gate, and Mandarin VAD pre-roll/hangover tuning;
+  - **task center with independent per-cursor jobs** (parallel M1–M8 goals, per-task stop, progress in the floating bar) and a built-in **local Mahjong !! pair finder** that plays without model calls;
+  - accuracy-first defaults: 32K context, `max_history_images = 2`, JPEG quality 75, explicit-request screen watch, no speculative partial actions, workflow replay preserved but off by default.
+  - Details: [Desktop accuracy notes (中文)](docs/desktop-accuracy.zh-CN.md).
+- Carried over from earlier fork releases: 1–8 virtual cursors with round-robin gesture scheduling, Mandarin ASR + personal-name lexicon (`桑总`/`张总` homophone repair), token-saving request gates + `[USAGE]` telemetry, **workflow replay cache**, the **no-thinking DeepSeek fast lane**, **bounded history screenshots**, **multi-action bursts**, `reflect_mode="fast"` and **prompt-cache telemetry**.
 - [Bilingual offline interactive demo](docs/fork-demo.html) (open after downloading the source) and [reproducible parser/scheduler demonstration](examples/demo_cursors.py). Synthetic data and recording executor only, no screen capture or latency measurement.
 - Original videos, paper, benchmark results and native installer links below belong to **[upstream MiG-NJU/MiniSkydive](https://github.com/MiG-NJU/MiniSkydive)**. Install this fork from its own source; upstream binaries do not imply fork enhancements. All upstream license and attribution are preserved.
 
@@ -50,7 +55,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 <br />
 
 <p align="center">
-  <img src="assets/framework.svg" alt="MiniSkydive Core Capabilities" width="100%" />
+  <img src="assets/framework.svg" alt="DragonDive Core Capabilities" width="100%" />
 </p>
 
 <br />
@@ -58,7 +63,7 @@ https://github.com/user-attachments/assets/1f8a1316-9ca6-4552-9b19-08eb231611d2
 ## Method
 
 <p align="center">
-  <img src="assets/method.svg" alt="MiniSkydive Method Overview" width="100%" />
+  <img src="assets/method.svg" alt="DragonDive Method Overview" width="100%" />
 </p>
 
 - **Real-Time Streaming (Act Before You Finish)**: Listens to your voice and watches screen changes continuously — starting actions before you finish speaking, reacting automatically when the screen updates, and stopping immediately whenever you interrupt.
@@ -81,7 +86,7 @@ Existing desktop suites freeze the environment while an agent thinks, whereas st
 
 ## Quantitative Results
 
-We evaluate **MiniSkydive** across three core capabilities required for live human–AI desktop collaboration: complex desktop task execution (**OSWorld-Verified**), real-time interactive control ([**Skydive-Arena**](skydive-arena)), and proactive streaming interaction (**OmniInteract**). To isolate system design from model capacity, MiniSkydive, Baseline CUA (turn-based multi-turn pre-action reasoning), Freefall, and Open-Skydive all share the same **DeepSeek-V4.1-Flash** backbone.
+We evaluate **DragonDive** across three core capabilities required for live human–AI desktop collaboration: complex desktop task execution (**OSWorld-Verified**), real-time interactive control ([**Skydive-Arena**](skydive-arena)), and proactive streaming interaction (**OmniInteract**). To isolate system design from model capacity, DragonDive, Baseline CUA (turn-based multi-turn pre-action reasoning), Freefall, and Open-Skydive all share the same **DeepSeek-V4.1-Flash** backbone.
 
 ### 1. Complex Desktop Task Execution (`OSWorld-Verified`)
 
@@ -96,7 +101,7 @@ We evaluate **MiniSkydive** across three core capabilities required for live hum
 | Open-Skydive | Real-Time CUA | 14.4 | 14.2 | 27.3 |
 | Qwen3-Omni-30B | Full-Duplex / Omni-Modal | 5.0 | 5.0 | 28.7 |
 | MiniCPM-o 4.5 | Full-Duplex / Omni-Modal | 0.3 | 0.3 | 29.8 |
-| **MiniSkydive (Ours)** | **Training-Free Full-Duplex** | **47.5** | **47.2** | **16.8** |
+| **DragonDive (Ours)** | **Training-Free Full-Duplex** | **47.5** | **47.2** | **16.8** |
 
 ### 2. Real-Time Interactive Control ([`Skydive-Arena`](skydive-arena))
 
@@ -112,7 +117,7 @@ We evaluate **MiniSkydive** across three core capabilities required for live hum
 | Open-Skydive | 226.8 | 214.0 | 95.3 | 524.0 | 173.5 | 209.8 |
 | Qwen3-Omni-30B | 45.8 | 57.5 | 43.3 | 111.0 | 29.5 | 17.5 |
 | MiniCPM-o 4.5 | 12.3 | 19.5 | 0.0 | 35.5 | 0.0 | 12.5 |
-| **MiniSkydive (Ours)** | **453.0** | **335.5** | **158.3** | **784.5** | **740.0** | **423.5** |
+| **DragonDive (Ours)** | **453.0** | **335.5** | **158.3** | **784.5** | **740.0** | **423.5** |
 
 ### 3. Proactive Streaming Interaction (`OmniInteract`)
 
@@ -128,7 +133,7 @@ We evaluate **MiniSkydive** across three core capabilities required for live hum
 | AURA† | 0.3630 | 0.4670 | 0.5490 | 0.5960 | – | 0.3760 | 0.2700 | – |
 | Qwen3-Omni-30B | 0.3649 | 0.4845 | 0.6331 | 0.4678 | 0.4890 | 0.4397 | 0.0739 | 1,875 |
 | MiniCPM-o 4.5 | 0.3445 | 0.4209 | 0.6662 | 0.5753 | 0.3695 | 0.2700 | 0.2869 | 897 |
-| **MiniSkydive (Ours)** | **0.4940** | **0.6755** | **0.8284** | **0.8072** | **0.6307** | 0.5620 | **0.5309** | **865** |
+| **DragonDive (Ours)** | **0.4940** | **0.6755** | **0.8284** | **0.8072** | **0.6307** | 0.5620 | **0.5309** | **865** |
 
 <br />
 
@@ -236,11 +241,11 @@ cd MiniSkydive
 # 2. Configure your API Base URL, Model & Token (or enter them directly in the App UI)
 cp .env.example .env.local
 
-# 3. Launch MiniSkydive
+# 3. Launch DragonDive
 ./start_app.sh
 ```
 
-> On first launch, grant `MiniSkydive` **Microphone**, **Accessibility**, and **Screen Recording** permissions in *System Settings → Privacy &amp; Security*. (For ad-hoc signed `.dmg` builds, drag `MiniSkydive.app` to **Applications** first; if macOS Gatekeeper blocks first launch, click **Open Anyway** in *System Settings → Privacy &amp; Security* or run `xattr -cr /Applications/MiniSkydive.app`.)
+> On first launch, grant `DragonDive` **Microphone**, **Accessibility**, and **Screen Recording** permissions in *System Settings → Privacy &amp; Security*. (For ad-hoc signed `.dmg` builds, drag `DragonDive.app` to **Applications** first; if macOS Gatekeeper blocks first launch, click **Open Anyway** in *System Settings → Privacy &amp; Security* or run `xattr -cr /Applications/DragonDive.app`.)
 
 <br />
 
@@ -262,17 +267,19 @@ Try “Circle this button on screen” for a temporary overlay, or “Draw a cir
 
 ## Speed Optimizations
 
+> **R3 default note:** R3 prefers accuracy over speed by default — `verify_each_action = true`, `workflow_cache_enabled = false`, `early_action_on_partial = false`, `max_history_images = 2`, `jpeg_quality = 75`, `max_tokens = 32768`. The speed features below remain available by changing these values in `config.toml`.
+
 Measured on the official DeepSeek API (`deepseek-flash`), fast-action first-token latency drops from **3.5–5.8 s to ~0.45–1.0 s**, and routine multi-step tasks finish in a handful of turns instead of one model round-trip per action:
 
 - **No-thinking fast lane on DeepSeek cloud**: the official API ignores `chat_template_kwargs`, so every fast action silently ran with thinking enabled. Requests to `api.deepseek.com` now send top-level `reasoning_effort: "none"` for instant actions and `reasoning_effort` (default `minimal`/`low`) for reflection. Self-hosted vLLM/SGLang endpoints keep using `chat_template_kwargs`.
-- **History screenshot window** (`[context] max_history_images = 3`): only the newest N screenshots are uploaded per request; older turns keep their text with a short `[screenshot omitted]` placeholder. Upload/prefill latency no longer grows with session length. `0` restores unlimited history for local prefix-cached servers.
-- **Multi-action bursts**: the fast prompt now asks the model to emit a whole deterministic chain in one turn (`click cell -> type value -> press return -> click next cell ...`) instead of strictly one action per step, collapsing many round-trips into a single turn. It still stops after one action whenever visual feedback is required.
+- **History screenshot window** (`[context] max_history_images`, default `2` in R3): only the newest N screenshots are uploaded per request; older turns keep their text with a short `[screenshot omitted]` placeholder. Upload/prefill latency no longer grows with session length. `0` restores unlimited history for local prefix-cached servers.
+- **Multi-action bursts** (when `verify_each_action = false`): the fast prompt asks the model to emit a whole deterministic chain in one turn (`click cell -> type value -> press return -> click next cell ...`) instead of strictly one action per step, collapsing many round-trips into a single turn. It still stops after one action whenever visual feedback is required.
 - **`reflect_mode = "fast"`**: skips the slow verifier only when the fast model already saw the fresh post-action screenshot and closed the task cleanly with `done` in a confirmation turn (no errors, loops, or escalations). `always` / `smart` remain available.
 - **Trimmed input path**: shorter settle delay, faster key/click event gaps, clipboard-paste path for CJK text, and a `[SPEED]` log line per fast turn (`ttft`, action time, wall time) for profiling.
 
 ## Local Algorithmic Speedups
 
-Model latency is fixed, so MiniSkydive also cuts *how many* model round-trips a task needs using local algorithms only:
+Model latency is fixed, so DragonDive also offers local algorithms that cut *how many* model round-trips a task needs (off by default in R3 for accuracy; enable in `config.toml`):
 
 - **Workflow replay cache** (`agent/workflow_cache.py`, zero model calls): every task that completes cleanly is stored as a compact workflow — normalized goal text, tiny grayscale fingerprints (32×18, menu-bar/HUD masked) of the starting and finishing screens, and the exact ordered pointer/keyboard action chain. When the user repeats the same instruction on a visually identical screen, the chain is replayed locally in milliseconds; the final screen is then fingerprint-verified against the recorded final screen before the task is reported complete. On any mismatch the entry is invalidated on the spot and the normal model loop takes over from the real screen state. Destructive / irreversible goals (delete, pay, submit, close, …) are never cached or replayed. Cache lives in `<runs_dir>/workflow_cache.json` (LRU, up to 64 workflows) and logs `[REPLAY] HIT … llm_calls=0` / `[REPLAY] recorded …`.
 - **State-aware initial frame reuse**: when a fresh screenshot is visually unchanged (diff < 1.5%), the previous frame is reused instead of re-uploading a new JPEG — keeping prefix-cache hits high.
@@ -283,7 +290,7 @@ Model latency is fixed, so MiniSkydive also cuts *how many* model round-trips a 
 
 ## Multi-Cursor Collaboration
 
-macOS exposes a single system pointer, so MiniSkydive emulates **up to 8 independent virtual cursors (M1–M8)** on top of one physical pointer:
+macOS exposes a single system pointer, so DragonDive emulates **up to 8 independent virtual cursors (M1–M8)** on top of one physical pointer:
 
 - **Configurable count**: set `cursor_count = 1..8` in `config.toml` (or the *Virtual mouse count* slider in Settings). Every cursor gets its own label, color, position, and action badge on the overlay (e.g. `M2 click`).
 - **Parallel batch mode**: ask for several cursors to collaborate (e.g. *"Let 3 cursors fill 3 columns of a spreadsheet at the same time"*). The model emits the entire batch in one turn, each line pinned with `@M1`..`@M8` (or `cursor_id=0..7`), such as:
@@ -310,12 +317,12 @@ Improvements for the built-in on-device SenseVoice-Small ASR:
 
 ## Community
 
-Scan a group QR code with WeChat to join the MiniSkydive Discussion Group: Group 3 (valid until December 30, 2026) or Group 2 (valid until December 28, 2026). If that doesn't work, add **MiniSkydive群助手** (group assistant) as a friend, and it will invite you in.
+Scan a group QR code with WeChat to join the DragonDive Discussion Group: Group 3 (valid until December 30, 2026) or Group 2 (valid until December 28, 2026). If that doesn't work, add **DragonDive群助手** (group assistant) as a friend, and it will invite you in.
 
 <p>
-  <a href="assets/wechat-group-3.jpg"><img src="assets/wechat-group-3.jpg" height="280" alt="WeChat QR code for MiniSkydive Discussion Group 3" /></a>
-  <a href="assets/wechat-group-2.png"><img src="assets/wechat-group-2.png" height="280" alt="WeChat QR code for MiniSkydive Discussion Group 2" /></a>
-  <a href="assets/wechat-assistant.png"><img src="assets/wechat-assistant.png" height="280" alt="WeChat QR code for the MiniSkydive group assistant" /></a>
+  <a href="assets/wechat-group-3.jpg"><img src="assets/wechat-group-3.jpg" height="280" alt="WeChat QR code for DragonDive Discussion Group 3" /></a>
+  <a href="assets/wechat-group-2.png"><img src="assets/wechat-group-2.png" height="280" alt="WeChat QR code for DragonDive Discussion Group 2" /></a>
+  <a href="assets/wechat-assistant.png"><img src="assets/wechat-assistant.png" height="280" alt="WeChat QR code for the DragonDive group assistant" /></a>
 </p>
 
 <br />
@@ -326,7 +333,7 @@ If you find **MiniSkydive** or **Skydive-Arena** helpful in your research or app
 
 ```bibtex
 @article{nie2026miniskydive,
-  title   = {MiniSkydive: Exploring Open-Source Full-Duplex Agents for Real-Time Computer Use and Interaction},
+  title   = {DragonDive: Exploring Open-Source Full-Duplex Agents for Real-Time Computer Use and Interaction},
   author  = {Nie, Chang and Liu, Xiaoyu and Ji, Yuhao and Dong, Shaoqi and Du, Yuxuan and Fu, Chaoyou},
   journal = {arXiv preprint arXiv:2612.35593},
   year    = {2026},
@@ -340,10 +347,10 @@ We gratefully acknowledge **SkyDive** for its pioneering work and inspiration in
 
 ## Contributors
 
-Thanks to everyone who has contributed to **MiniSkydive**! See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+Thanks to everyone who has contributed to **DragonDive**! See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 
 <a href="https://github.com/MiG-NJU/MiniSkydive/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=MiG-NJU/MiniSkydive" alt="MiniSkydive Contributors" />
+  <img src="https://contrib.rocks/image?repo=MiG-NJU/MiniSkydive" alt="DragonDive Contributors" />
 </a>
 
 ## Star History

@@ -1,3 +1,3 @@
-module miniskydive/linuxlauncher
+module dragondive/linuxlauncher
 
 go 1.22

@@ -250,7 +250,7 @@ def test_web_console_and_session_android_phone_e2e(tmp_path, monkeypatch):
     with TestClient(app) as client:
         # 1. Verify `/console` & `/phone` HTML UI and `/v1/device` target switching
         assert client.get("/console").status_code == 200
-        assert "MiniSkydive Console" in client.get("/phone").text
+        assert "DragonDive Console" in client.get("/phone").text
 
         r_set = client.post("/v1/device", json={"device_target": "phone", "adb_serial": "emu-phone"})
         assert r_set.status_code == 200
@@ -366,7 +366,7 @@ def test_android_screencap_shell_fallback_and_live_hotswitch_no_desktop_ink(tmp_
         async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
             self.turn += 1
             if self.turn == 1:
-                yield 'open_app "微信"\nclick 288 640\ntype "你好MiniSkydive"\ncircle 288 640 60\npress back\n'
+                yield 'open_app "微信"\nclick 288 640\ntype "你好DragonDive"\ncircle 288 640 60\npress back\n'
             else:
                 yield 'done "ok"\n'
 
@@ -412,7 +412,7 @@ def test_android_screencap_shell_fallback_and_live_hotswitch_no_desktop_ink(tmp_
             assert desktop_ink_events == 0
             assert any("monkey -p com.tencent.mm" in c for c in adb_log)
             assert "input tap 540 1200" in adb_log
-            assert any("cmd clipboard set text" in c and "你好MiniSkydive" in c for c in adb_log)
+            assert any("cmd clipboard set text" in c and "你好DragonDive" in c for c in adb_log)
             assert any("input motionevent DOWN" in c for c in adb_log)
             assert "input keyevent 4" in adb_log
 
@@ -469,7 +469,7 @@ from skydive_agent.types import ScreenFrame
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "windows"))
-import miniskydive_win  # noqa: E402
+import dragondive_win  # noqa: E402
 
 
 def _inspect_pe64(raw: bytes) -> dict[str, int]:
@@ -493,8 +493,8 @@ def _inspect_pe64(raw: bytes) -> dict[str, int]:
 def test_compiled_windows_exe_pe64_headers_and_zero_secrets():
     import pytest
 
-    setup_exe = REPO_ROOT / "dist" / "MiniSkydive-Windows-x64-Setup.exe"
-    win_zip = REPO_ROOT / "dist" / "MiniSkydive-Windows-x64.zip"
+    setup_exe = REPO_ROOT / "dist" / "DragonDive-Windows-x64-Setup.exe"
+    win_zip = REPO_ROOT / "dist" / "DragonDive-Windows-x64.zip"
     if not setup_exe.is_file() or not win_zip.is_file():
         pytest.skip("Prebuilt dist/ Windows installers not present in clean CI checkout")
 
@@ -513,18 +513,18 @@ def test_compiled_windows_exe_pe64_headers_and_zero_secrets():
 
     with zipfile.ZipFile(win_zip, "r") as zf:
         names = set(zf.namelist())
-        assert "MiniSkydive-Windows/MiniSkydive.exe" in names
-        assert "MiniSkydive-Windows/windows/miniskydive_win.py" in names
-        assert "MiniSkydive-Windows/assets/MiniSkydive.ico" in names
-        assert "MiniSkydive-Windows/models/silero_vad.onnx" in names
+        assert "DragonDive-Windows/DragonDive.exe" in names
+        assert "DragonDive-Windows/windows/dragondive_win.py" in names
+        assert "DragonDive-Windows/assets/DragonDive.ico" in names
+        assert "DragonDive-Windows/models/silero_vad.onnx" in names
         for n in names:
             assert not n.endswith(".env.local"), f"Secret file leaked into zip: {n}"
 
-        launcher_bytes = zf.read("MiniSkydive-Windows/MiniSkydive.exe")
+        launcher_bytes = zf.read("DragonDive-Windows/DragonDive.exe")
         launcher_pe = _inspect_pe64(launcher_bytes)
         assert launcher_pe["machine"] == 0x8664
         assert launcher_pe["magic"] == 0x20B
-        assert launcher_pe["subsystem"] == 2, "MiniSkydive.exe MUST be WINDOWS_GUI subsystem (2) so no black console flashes!"
+        assert launcher_pe["subsystem"] == 2, "DragonDive.exe MUST be WINDOWS_GUI subsystem (2) so no black console flashes!"
 
 
 class _FakeWin32Env:
@@ -673,7 +673,7 @@ def test_strict_win32_gdi_capture_sendinput_and_esc_monitor(monkeypatch):
             'type "测试Win11🪂\\n"',
             "hotkey cmd+c",
             'open_app "记事本"',
-            'open_url "miniskydive.github.io"',
+            'open_url "example.org"',
         ):
             cmd = parse_action_line(raw)
             assert cmd is not None, raw
@@ -683,7 +683,7 @@ def test_strict_win32_gdi_capture_sendinput_and_esc_monitor(monkeypatch):
     asyncio.run(run_actions())
 
     assert "notepad.exe" in started_files
-    assert "https://miniskydive.github.io" in started_files
+    assert "https://example.org" in started_files
 
     # Verify balanced mouse buttons & modifiers (zero stuck keys!)
     left_downs = sum(1 for e in fake.sent_inputs if e["type"] == "mouse" and (e["flags"] & MOUSEEVENTF_LEFTDOWN))
@@ -790,7 +790,7 @@ def test_windows_scroll_direction_and_pixel_ticks(monkeypatch):
 
 
 class _RecordingTk:
-    """Headless Tkinter widget & canvas recorder exercising 100% of MiniSkydiveWindowsClient UI code."""
+    """Headless Tkinter widget & canvas recorder exercising 100% of DragonDiveWindowsClient UI code."""
 
     def __init__(self) -> None:
         self.created_items: dict[int, dict[str, Any]] = {}
@@ -942,11 +942,11 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def test_strict_miniskydive_windows_client_live_websocket_e2e(tmp_path, monkeypatch):
+def test_strict_dragondive_windows_client_live_websocket_e2e(tmp_path, monkeypatch):
     fake_win = _FakeWin32Env(640, 360)
     monkeypatch.setattr(win_mod, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(esc_mod, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(miniskydive_win, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(dragondive_win, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setattr(ctypes, "windll", fake_win.windll, raising=False)
     monkeypatch.setitem(sys.modules, "mss", None)
@@ -996,7 +996,7 @@ def test_strict_miniskydive_windows_client_live_websocket_e2e(tmp_path, monkeypa
             time.sleep(0.05)
 
     tk_rec = _RecordingTk()
-    win_client = miniskydive_win.MiniSkydiveWindowsClient(
+    win_client = dragondive_win.DragonDiveWindowsClient(
         f"ws://127.0.0.1:{port}/v1/session",
         max_edge=640,
         tk_module=tk_rec,
@@ -1089,8 +1089,8 @@ def test_windows_settings_persistence_ime_sanitize_and_diff_mask(tmp_path: Path,
     import importlib.util
     import numpy as np
 
-    win_ui_path = Path(__file__).resolve().parents[1] / "windows" / "miniskydive_win.py"
-    spec = importlib.util.spec_from_file_location("miniskydive_win_helpers", win_ui_path)
+    win_ui_path = Path(__file__).resolve().parents[1] / "windows" / "dragondive_win.py"
+    spec = importlib.util.spec_from_file_location("dragondive_win_helpers", win_ui_path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -1127,7 +1127,7 @@ def test_ascii_token_position42_sanitization_and_windows_hidpi_layout(tmp_path: 
     #    "Bearer " (7 chars) + "sk-" + 32 hex chars (35 chars) => index 42 is trailing '\xdf' ('ß' from Option+S)!
     dirty_key = "sk-" + ("a" * 32) + "\xdf\xa0"
     assert sanitize_api_token(dirty_key) == "sk-" + ("a" * 32)
-    assert miniskydive_win._clean_ascii_field(dirty_key) == "sk-" + ("a" * 32)
+    assert dragondive_win._clean_ascii_field(dirty_key) == "sk-" + ("a" * 32)
 
     cfg = LLMConfig(base_url="https://api.example.com/v1\xdf", model="vlm-fast\xdf", api_key_value=dirty_key)
     client = UnifiedDualModeLLM(cfg, session_id="sess_1\xdf")
@@ -1140,8 +1140,8 @@ def test_ascii_token_position42_sanitization_and_windows_hidpi_layout(tmp_path: 
     asyncio.run(client.aclose())
 
     # 2. High-DPI (175% = 168 DPI on 2560x1600 laptop) Floating Bar & Settings Dialog unclipped layout + button order
-    monkeypatch.setattr(miniskydive_win, "_win_settings_path", lambda: tmp_path / "hidpi_settings.json")
-    monkeypatch.setattr(miniskydive_win, "get_windows_primary_bounds", lambda: (0, 0, 2560, 1600))
+    monkeypatch.setattr(dragondive_win, "_win_settings_path", lambda: tmp_path / "hidpi_settings.json")
+    monkeypatch.setattr(dragondive_win, "get_windows_primary_bounds", lambda: (0, 0, 2560, 1600))
     right_packed_order: list[str] = []
     geometries: dict[str, str] = {}
 
@@ -1189,7 +1189,7 @@ def test_ascii_token_position42_sanitization_and_windows_hidpi_layout(tmp_path: 
             self.Button = Btn
 
     hidpi_tk = HiDpiTk()
-    wc = miniskydive_win.MiniSkydiveWindowsClient("ws://127.0.0.1:8790/v1/session", tk_module=hidpi_tk)
+    wc = dragondive_win.DragonDiveWindowsClient("ws://127.0.0.1:8790/v1/session", tk_module=hidpi_tk)
     assert wc.dpi_scale == 1.75
     # Outside-in right-pack order MUST put '✕' at far right, then '⚙', then '🎙 Mic ON'
     assert right_packed_order[:3] == ["✕", "⚙", "🎙 Mic ON"]
@@ -1205,9 +1205,9 @@ def test_ascii_token_position42_sanitization_and_windows_hidpi_layout(tmp_path: 
 
 
 def test_windows_uipi_integrity_precheck_and_admin_relaunch(monkeypatch: Any) -> None:
-    """Issue #19: Medium-integrity MiniSkydive must detect High-integrity windows (e.g. QQGame.exe) BEFORE SendInput."""
+    """Issue #19: Medium-integrity DragonDive must detect High-integrity windows (e.g. QQGame.exe) BEFORE SendInput."""
     fake = _FakeWin32Env(1280, 800)
-    monkeypatch.setattr(win_mod, "sys", SimpleNamespace(platform="win32", executable="C:\\MiniSkydive\\MiniSkydive.exe", argv=[]))
+    monkeypatch.setattr(win_mod, "sys", SimpleNamespace(platform="win32", executable="C:\\DragonDive\\DragonDive.exe", argv=[]))
     monkeypatch.setattr(ctypes, "windll", fake.windll, raising=False)
     win_mod._DPI_INITIALIZED = False
 
@@ -1257,7 +1257,7 @@ def test_windows_uipi_integrity_precheck_and_admin_relaunch(monkeypatch: Any) ->
 
     def _fake_integrity(pid: int | None = None) -> tuple[int | None, bool, int, str]:
         if pid is None:
-            return (win_state["self_rid"], win_state["self_uiaccess"], 0, "MiniSkydive.exe")
+            return (win_state["self_rid"], win_state["self_uiaccess"], 0, "DragonDive.exe")
         return win_state["rids"].get(pid, (win_mod.SECURITY_MANDATORY_MEDIUM_RID, False, 0, "calc.exe"))
 
     monkeypatch.setattr(win_mod, "get_process_integrity_info", _fake_integrity)
@@ -1284,7 +1284,7 @@ def test_windows_uipi_integrity_precheck_and_admin_relaunch(monkeypatch: Any) ->
     res_ok = asyncio.run(ex.execute(parse_action_line("click 640 527 left"), frame))  # type: ignore[arg-type]
     assert res_ok.ok is True and len(fake.sent_inputs) > 0
 
-    # 4. Elevated MiniSkydive (High / 12288) -> High (12288) QQGame.exe: MUST allow!
+    # 4. Elevated DragonDive (High / 12288) -> High (12288) QQGame.exe: MUST allow!
     fake.sent_inputs.clear()
     win_state["self_rid"] = win_mod.SECURITY_MANDATORY_HIGH_RID
     win_state["rids"][4242] = (win_mod.SECURITY_MANDATORY_HIGH_RID, False, 0, "QQGame.exe")
@@ -1422,8 +1422,8 @@ from unittest.mock import Mock
 
 
 def _client_module():
-    path = Path(__file__).resolve().parents[1] / "windows" / "miniskydive_win.py"
-    spec = importlib.util.spec_from_file_location("miniskydive_win_reconnect", path)
+    path = Path(__file__).resolve().parents[1] / "windows" / "dragondive_win.py"
+    spec = importlib.util.spec_from_file_location("dragondive_win_reconnect", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1431,7 +1431,7 @@ def _client_module():
 
 
 def test_offline_enter_keeps_input_without_queuing_it():
-    cls = _client_module().MiniSkydiveWindowsClient
+    cls = _client_module().DragonDiveWindowsClient
     client = cls.__new__(cls)
     client.out_queue = None
     client.net_loop = Mock()
@@ -1445,7 +1445,7 @@ def test_offline_enter_keeps_input_without_queuing_it():
 
 
 def test_cross_thread_send_is_bound_to_its_original_connection_queue():
-    cls = _client_module().MiniSkydiveWindowsClient
+    cls = _client_module().DragonDiveWindowsClient
     client = cls.__new__(cls)
     callbacks = []
     client.net_loop = SimpleNamespace(is_closed=lambda: False,
@@ -1468,7 +1468,7 @@ def test_clean_disconnect_also_clears_queue_and_backs_off(monkeypatch):
     import websockets
 
     module = _client_module()
-    client = module.MiniSkydiveWindowsClient.__new__(module.MiniSkydiveWindowsClient)
+    client = module.DragonDiveWindowsClient.__new__(module.DragonDiveWindowsClient)
     client.ws_url = "ws://valid.example/v1/session"
     client.ui_queue, client.stop_flag = queue.Queue(), threading.Event()
     client.out_queue, client.net_loop = None, None
@@ -1517,7 +1517,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from windows.miniskydive_win import MiniSkydiveWindowsClient
+from windows.dragondive_win import DragonDiveWindowsClient
 
 
 class _FakeResponse:
@@ -1547,8 +1547,8 @@ class _FakeOpener:
         return _FakeResponse(self._payload)
 
 
-def _bare_client() -> MiniSkydiveWindowsClient:
-    client = MiniSkydiveWindowsClient.__new__(MiniSkydiveWindowsClient)
+def _bare_client() -> DragonDiveWindowsClient:
+    client = DragonDiveWindowsClient.__new__(DragonDiveWindowsClient)
     client.ws_url = "ws://127.0.0.1:8790/v1/session"
     client.max_edge = 1280
     client.jpeg_quality = 58
@@ -1557,7 +1557,7 @@ def _bare_client() -> MiniSkydiveWindowsClient:
 
 def test_sync_capture_config_from_backend(monkeypatch: Any) -> None:
     opener = _FakeOpener({"capture": {"max_edge": 1920, "jpeg_quality": 82}})
-    monkeypatch.setattr("windows.miniskydive_win._NO_PROXY_OPENER", opener)
+    monkeypatch.setattr("windows.dragondive_win._NO_PROXY_OPENER", opener)
     client = _bare_client()
 
     client._sync_runtime_config_from_backend()
@@ -1571,21 +1571,21 @@ def test_sync_capture_config_clamps_and_tolerates_offline(monkeypatch: Any) -> N
     client = _bare_client()
 
     monkeypatch.setattr(
-        "windows.miniskydive_win._NO_PROXY_OPENER",
+        "windows.dragondive_win._NO_PROXY_OPENER",
         _FakeOpener({"capture": {"max_edge": 99999, "jpeg_quality": 10}}),
     )
     client._sync_runtime_config_from_backend()
     assert client.max_edge == 3840
     assert client.jpeg_quality == 30
 
-    monkeypatch.setattr("windows.miniskydive_win._NO_PROXY_OPENER", _FakeOpener(exc=OSError("offline")))
+    monkeypatch.setattr("windows.dragondive_win._NO_PROXY_OPENER", _FakeOpener(exc=OSError("offline")))
     client._sync_runtime_config_from_backend()
     assert client.max_edge == 3840
     assert client.jpeg_quality == 30
 
 
 def test_sync_capture_config_ignores_missing_section(monkeypatch: Any) -> None:
-    monkeypatch.setattr("windows.miniskydive_win._NO_PROXY_OPENER", _FakeOpener({"llm": {}}))
+    monkeypatch.setattr("windows.dragondive_win._NO_PROXY_OPENER", _FakeOpener({"llm": {}}))
     client = _bare_client()
 
     client._sync_runtime_config_from_backend()
@@ -1597,7 +1597,7 @@ def test_sync_capture_config_ignores_missing_section(monkeypatch: Any) -> None:
 def test_sync_runtime_config_applies_virtual_cursor(monkeypatch: Any) -> None:
     client = _bare_client()
     client.virtual_cursor_enabled = True
-    monkeypatch.setattr("windows.miniskydive_win._NO_PROXY_OPENER", _FakeOpener({"virtual_cursor": False}))
+    monkeypatch.setattr("windows.dragondive_win._NO_PROXY_OPENER", _FakeOpener({"virtual_cursor": False}))
 
     client._sync_runtime_config_from_backend()
 
@@ -1739,8 +1739,8 @@ from skydive_agent.types import ScreenFrame
 
 
 def test_concurrent_frame_producers_send_distinct_paired_ids():
-    path = Path(__file__).resolve().parents[1] / "windows" / "miniskydive_win.py"
-    spec = importlib.util.spec_from_file_location("miniskydive_win_frames", path)
+    path = Path(__file__).resolve().parents[1] / "windows" / "dragondive_win.py"
+    spec = importlib.util.spec_from_file_location("dragondive_win_frames", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1788,8 +1788,8 @@ import pytest
 
 
 def _stop_client_module():
-    path = Path(__file__).resolve().parents[1] / "windows" / "miniskydive_win.py"
-    spec = importlib.util.spec_from_file_location("miniskydive_win_stop", path)
+    path = Path(__file__).resolve().parents[1] / "windows" / "dragondive_win.py"
+    spec = importlib.util.spec_from_file_location("dragondive_win_stop", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1799,7 +1799,7 @@ def _stop_client_module():
 @pytest.mark.parametrize("phase", ["Action", "Planning", "Tool", "Search", "Opening"])
 def test_active_backend_phase_keeps_stop_visible(phase):
     module = _stop_client_module()
-    client = module.MiniSkydiveWindowsClient.__new__(module.MiniSkydiveWindowsClient)
+    client = module.DragonDiveWindowsClient.__new__(module.DragonDiveWindowsClient)
     client.ui_queue = queue.Queue()
     client.state_lbl, client.dot_lbl, client.stop_btn = Mock(), Mock(), Mock()
     client._cursor_item_ids = []

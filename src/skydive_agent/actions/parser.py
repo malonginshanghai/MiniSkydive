@@ -43,7 +43,7 @@ def _clamp(raw: str) -> int:
     return max(0, min(10_000, int(round(float(cleaned)))))
 
 
-def _parse_xy(raw_x: str, raw_y: str) -> tuple[int, int]:
+def _parse_xy(raw_x: str, raw_y: str, *, pointer: bool = False) -> tuple[int, int]:
     sx = raw_x.strip().strip("(),[]")
     sy = raw_y.strip().strip("(),[]")
     fx, fy = float(sx), float(sy)
@@ -51,6 +51,10 @@ def _parse_xy(raw_x: str, raw_y: str) -> tuple[int, int]:
     if "." in sx and "." in sy and 0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0:
         fx *= 1000.0
         fy *= 1000.0
+    if pointer:
+        # Preserve invalid targets so the desktop session can reject the whole
+        # gesture instead of clamping a bad click to the menu bar.
+        return int(round(fx)), int(round(fy))
     return max(0, min(10_000, int(round(fx)))), max(0, min(10_000, int(round(fy))))
 
 
@@ -221,6 +225,20 @@ def _parse_overlay(verb: str, body: str, line: str) -> ActionCommand | None:
     return ActionCommand(verb=verb, args=args, raw=line)
 
 
+def _unfinished_type(line: str) -> bool:
+    """Reject an unterminated quoted write, including an escaped final quote."""
+    parts = _CURSOR_PREFIX_RE.sub("", line).split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "type":
+        return False
+    arg = parts[1]
+    if arg[0] not in ('"', "'"):
+        return False
+    if len(arg) < 2 or arg[-1] != arg[0]:
+        return True
+    body = arg[:-1]
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
+
+
 def parse_action_line(raw_line: str) -> ActionCommand | None:
     line = _clean_line(raw_line)
     if not line or line.startswith("#") or line.startswith("```"):
@@ -260,6 +278,8 @@ def parse_action_line(raw_line: str) -> ActionCommand | None:
         except (ValueError, OverflowError):
             return None
     if first_verb in _STRING_VERBS and len(parts) == 2:
+        if first_verb == "type" and _unfinished_type(line):
+            return None
         text = _unquote(parts[1])
         if text:
             if first_verb in ("say", "reply", "answer", "popup", "speak"):
@@ -278,16 +298,30 @@ def parse_action_line(raw_line: str) -> ActionCommand | None:
     if not tokens:
         return None
     verb, rest = tokens[0].lower(), tokens[1:]
+    # Optional postcondition belongs to the action on the same line.
+    if verb == "activate" and len(rest) in (1, 2) and rest[0].strip():
+        args = {"text": rest[0].strip()[:96]}
+        if len(rest) == 2:
+            if not rest[1].startswith("expect_ui=") or not rest[1][10:].strip():
+                return None
+            args["expect_ui"] = rest[1][10:].strip()[:96]
+        return ActionCommand(verb=verb, args=args, raw=line)
     try:
         if verb in ("move", "click", "double_click", "right_click") and len(rest) >= 2:
-            x, y = _parse_xy(rest[0], rest[1])
+            x, y = _parse_xy(rest[0], rest[1], pointer=True)
             args = {"x": x, "y": y}
             if verb == "click" and len(rest) >= 3:
-                args["button"] = rest[2].lower()
+                for opt in rest[2:]:
+                    if opt.lower() in ("left", "right", "middle"):
+                        args["button"] = opt.lower()
+                    elif opt.startswith("target=") and opt[7:].strip():
+                        args["target_label"] = opt[7:].strip()[:96]
+                    elif opt.startswith("expect_ui=") and opt[10:].strip():
+                        args["expect_ui"] = opt[10:].strip()[:96]
             return ActionCommand(verb=verb, args=args, raw=line)
         if verb == "drag" and len(rest) >= 4:
-            x1, y1 = _parse_xy(rest[0], rest[1])
-            x2, y2 = _parse_xy(rest[2], rest[3])
+            x1, y1 = _parse_xy(rest[0], rest[1], pointer=True)
+            x2, y2 = _parse_xy(rest[2], rest[3], pointer=True)
             return ActionCommand(
                 verb="drag",
                 args={"x1": x1, "y1": y1, "x2": x2, "y2": y2},
@@ -329,10 +363,10 @@ def parse_action_line(raw_line: str) -> ActionCommand | None:
                     raw=line,
                 )
         if verb in ("mouse_down", "mouse_up") and len(rest) >= 2:
-            x, y = _parse_xy(rest[0], rest[1])
+            x, y = _parse_xy(rest[0], rest[1], pointer=True)
             return ActionCommand(verb=verb, args={"x": x, "y": y}, raw=line)
         if verb == "scroll" and len(rest) >= 4:
-            x, y = _parse_xy(rest[0], rest[1])
+            x, y = _parse_xy(rest[0], rest[1], pointer=True)
             return ActionCommand(
                 verb="scroll",
                 args={
@@ -345,14 +379,18 @@ def parse_action_line(raw_line: str) -> ActionCommand | None:
             )
         if verb in ("press", "hotkey") and len(rest) >= 1:
             keys = [k.strip().lower() for k in rest[0].split("+") if k.strip()]
-            return ActionCommand(verb=verb, args={"keys": keys}, raw=line)
+            args = {"keys": keys}
+            for option in rest[1:]:
+                if option.startswith("expect_ui=") and option[10:].strip():
+                    args["expect_ui"] = option[10:].strip()[:96]
+            return ActionCommand(verb=verb, args=args, raw=line)
         if verb == "wait" and len(rest) >= 1:
             return ActionCommand(verb="wait", args={"ms": max(0, min(10_000, int(round(float(rest[0])))))}, raw=line)
         if verb == "noop":
             return ActionCommand(verb="noop", args={}, raw=line)
         if verb in ("escalate", "plan"):
             return ActionCommand(verb="escalate", args={"text": " ".join(rest).strip() or "hand off to slow planner"}, raw=line)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
     return None
 
@@ -396,10 +434,16 @@ class LineActionParser:
     def __init__(self) -> None:
         self._buf = ""
         self._dsml_buf = ""
+        self.incomplete_input = False
 
     def _consume_line(self, line: str) -> list[ActionCommand]:
         s = line.strip()
-        if not s:
+        if not s or self.incomplete_input:
+            return []
+        if not self._dsml_buf and _unfinished_type(_clean_line(s)):
+            # Later lines can be data or dependent actions, including a
+            # premature "done". Discard the rest of this generation.
+            self.incomplete_input = True
             return []
         if self._dsml_buf or ("DSML" in s and "<" in s and "invoke" in s and not parse_action_line(s)):
             self._dsml_buf += line + "\n"

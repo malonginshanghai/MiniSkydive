@@ -528,7 +528,7 @@ def is_windows_admin_or_high_integrity() -> bool:
 
 
 def relaunch_windows_as_admin(executable: str | None = None, args: list[str] | None = None) -> bool:
-    """Prompt Windows UAC (`ShellExecuteW(..., 'runas', ...)`) to relaunch MiniSkydive elevated."""
+    """Prompt Windows UAC (`ShellExecuteW(..., 'runas', ...)`) to relaunch DragonDive elevated."""
     if sys.platform != "win32":
         return False
     _, _, _, shell32, _ = _get_uipi_dlls()
@@ -596,7 +596,7 @@ def check_windows_uipi_target(px: int | None = None, py: int | None = None) -> t
             return (
                 False,
                 f"Windows UIPI blocked: target window '{target_desc}' runs at {t_lbl}, "
-                f"higher than MiniSkydive ({_integrity_label(self_rid)}, UIAccess=0). "
+                f"higher than DragonDive ({_integrity_label(self_rid)}, UIAccess=0). "
                 "Please take over this step manually or click 'Restart as Admin' in Settings.",
             )
     return (True, "")
@@ -656,7 +656,7 @@ def enable_windows_dpi_awareness() -> None:
 def get_windows_primary_bounds() -> tuple[int, int, int, int]:
     """Return `(0, 0, width, height)` of the primary Windows display in physical pixels."""
     if sys.platform != "win32":
-        sim = os.environ.get("MINISKYDIVE_PRIMARY_BOUNDS", "").strip().lower()
+        sim = os.environ.get("DRAGONDIVE_PRIMARY_BOUNDS", "").strip().lower()
         if "x" in sim:
             try:
                 sw, sh = (int(p) for p in sim.split("x", 1))
@@ -716,7 +716,7 @@ def recent_synthetic_esc(window_s: float = 0.20) -> bool:
 
 def capture_windows_screen(*, max_edge: int = 1280, jpeg_quality: int = 65, seq: int = 0) -> ScreenFrame:
     """Capture the primary Windows display via `mss` (if installed) or native Win32 GDI `BitBlt`."""
-    if sys.platform != "win32" and os.environ.get("MINISKYDIVE_ALLOW_MSS_SIM") != "1":
+    if sys.platform != "win32" and os.environ.get("DRAGONDIVE_ALLOW_MSS_SIM") != "1":
         raise RuntimeError("capture_windows_screen is only available on Windows")
     enable_windows_dpi_awareness()
 

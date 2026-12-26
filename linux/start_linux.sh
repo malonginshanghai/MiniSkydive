@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Start MiniSkydive local brain & native Linux Floating Companion.
+# Start DragonDive local brain & native Linux Floating Companion.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
-if [ -x "$ROOT/MiniSkydive" ] && [ "$(uname -s)" = "Linux" ]; then
-  exec "$ROOT/MiniSkydive" "$@"
+if [ -x "$ROOT/DragonDive" ] && [ "$(uname -s)" = "Linux" ]; then
+  exec "$ROOT/DragonDive" "$@"
 fi
 
 if [ ! -x "$ROOT/.venv/bin/python" ]; then
@@ -34,12 +34,12 @@ if ! curl -fsS --noproxy '*' "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; 
   done
   if [ "$READY" != "1" ]; then
     kill "$BRAIN_PID" 2>/dev/null || true
-    echo "[ERROR] MiniSkydive brain failed to start on 127.0.0.1:${PORT}. Recent log:" >&2
+    echo "[ERROR] DragonDive brain failed to start on 127.0.0.1:${PORT}. Recent log:" >&2
     tail -n 25 "$ROOT/runs/brain.log" >&2 || true
     exit 1
   fi
   OWNED_FLAG="--owns-backend"
 fi
 
-exec "$ROOT/.venv/bin/python" "$ROOT/linux/miniskydive_linux.py" \
+exec "$ROOT/.venv/bin/python" "$ROOT/linux/dragondive_linux.py" \
   --url "ws://127.0.0.1:${PORT}/v1/session" $OWNED_FLAG "$@"

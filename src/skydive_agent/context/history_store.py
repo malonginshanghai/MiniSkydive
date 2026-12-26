@@ -362,7 +362,56 @@ class HistoryStore:
             ts=frame.ts,
             mime_type=frame.mime_type,
             saved_path=str(fpath),
+            display_id=frame.display_id,
+            front_app=frame.front_app,
+            front_window=frame.front_window,
+            regions=frame.regions,
         )
+
+    def log_verified_control(self, app: str | None, control: str, result: str) -> None:
+        if app:
+            self._append_event("verified_control", app=app, control=control, result=result)
+
+    def verified_control_hints(self, frame: ScreenFrame, goal: str) -> str:
+        """Recall a verified control/outcome pair only when relevant to the current view."""
+        from ..agent.desktop_observation import label_key
+
+        visible_controls = {label_key(r.label) for r in frame.regions if r.source == "ax" and r.enabled}
+        goal_text = label_key(goal)
+        matches = []
+        try:
+            with self.events_path.open("rb") as stream:
+                end = stream.seek(0, 2)
+                stream.seek(max(0, end - 96 * 1024))
+                lines = stream.read().splitlines()
+        except OSError:
+            return ""
+        for line in reversed(lines):
+            if b'"verified_control"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+                control, result = entry["control"], entry["result"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if entry.get("app") != frame.front_app or label_key(control) not in visible_controls:
+                continue
+            if label_key(control) not in goal_text and label_key(result) not in goal_text:
+                continue
+            pair = (control, result)
+            if pair not in matches:
+                matches.append(pair)
+            if len(matches) == 2:
+                break
+        if not matches:
+            return ""
+        return "\nPreviously verified control and visible outcome (use only if relevant now): " + json.dumps(
+            matches, ensure_ascii=False)
+
+    def log_tile_check(self, *, phase: str, count: int, selected: list, targets: tuple, matched: int) -> None:
+        """Store local recognition facts without retaining the screenshot or sending it to the model."""
+        self._append_event("tile_check", phase=phase, count=count, selected=selected,
+                           targets=targets, matched=matched)
 
     def log_user_input(self, text: str, *, source: str, ts: float | None = None) -> None:
         self._append_line(f"[{format_ts(ts)}] [USER:{source}] {text}")

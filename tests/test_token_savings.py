@@ -195,3 +195,36 @@ def test_usage_line_is_logged_per_task(tmp_path, capsys):
     assert "cached=1600(80%)" in out
     assert "uncached=400" in out
     assert "out=25" in out
+
+
+def test_metered_watch_only_after_explicit_monitoring(tmp_path):
+    class WatchModel:
+        last_usage = {}
+        last_ttft_ms = 0
+
+        async def stream_fast_action(self, messages):
+            yield 'say "我会留意"\ndone "watching"\n'
+
+    async def run():
+        cfg = AppConfig(vad=VADConfig(backend="energy"))
+        cfg.context.runs_dir = str(tmp_path)
+        cfg.agent.proactive_screen_watch = True
+        cfg.agent.watch_requires_request = True
+        cfg.agent.workflow_cache_enabled = False
+        s = SkydiveAppSession(None, SkyDiveRuntime(cfg, llm=WatchModel(), asr=MockASR()))
+        s.live_on = True
+        s.emit = AsyncMock()
+        s.runtime.submit_screen_watch = AsyncMock()
+        s.latest_app_frame = ScreenFrame(_jpeg(), 64, 40, seq=5)
+        await s._maybe_trigger_screen_watch({"seq": 5, "change_ratio": .4})
+        s.runtime.submit_screen_watch.assert_not_awaited()
+        s.runtime.executor = CallbackExecutor(AsyncMock(side_effect=lambda cmd, frame: ActionResult(cmd)))
+        await s.runtime.submit_text("请在下载完成时提醒我")
+        assert s.runtime._active_watch_items == ["请在下载完成时提醒我"]
+        s.runtime.last_action_finished_at = 0
+        await s._maybe_trigger_screen_watch({"seq": 6, "change_ratio": .4})
+        s.runtime.submit_screen_watch.assert_awaited_once()
+        await s.runtime.stop_current(reason="user_esc")
+        assert not s.runtime._active_watch_items
+
+    asyncio.run(run())

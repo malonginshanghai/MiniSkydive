@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Build zero-secret, self-contained Linux x86_64 distributions:
-#   1) dist/MiniSkydive-Linux-x86_64.tar.gz (portable archive)
-#   2) dist/MiniSkydive-Linux-x86_64.run    (one-click self-extracting installer + .desktop launcher)
+#   1) dist/DragonDive-Linux-x86_64.tar.gz (portable archive)
+#   2) dist/DragonDive-Linux-x86_64.run    (one-click self-extracting installer + .desktop launcher)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="$ROOT/dist"
-TAR_NAME="${SKYDIVE_LINUX_TAR_NAME:-MiniSkydive-Linux-x86_64.tar.gz}"
+TAR_NAME="${SKYDIVE_LINUX_TAR_NAME:-DragonDive-Linux-x86_64.tar.gz}"
 TAR_PATH="$OUT_DIR/$TAR_NAME"
-RUN_NAME="${SKYDIVE_LINUX_RUN_NAME:-MiniSkydive-Linux-x86_64.run}"
+RUN_NAME="${SKYDIVE_LINUX_RUN_NAME:-DragonDive-Linux-x86_64.run}"
 RUN_PATH="$OUT_DIR/$RUN_NAME"
 
 mkdir -p "$OUT_DIR"
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/miniskydive-linux.XXXXXXXX")"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/dragondive-linux.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
-PKG="$STAGE/MiniSkydive-Linux"
+PKG="$STAGE/DragonDive-Linux"
 mkdir -p "$PKG/assets" "$PKG/models" "$PKG/runtime" "$PKG/linux"
 
 # 1. Copy clean source & config (strictly excluding .env.local, runs, caches, secrets)
@@ -25,13 +25,13 @@ cp "$ROOT/config.toml" "$PKG/config.toml"
 rsync -a --exclude '__pycache__' --exclude '*.pyc' --exclude '*.pyo' --exclude '*.egg-info' --exclude '.DS_Store' \
   "$ROOT/src" "$PKG/"
 rsync -a --exclude '.DS_Store' "$ROOT/plugin" "$PKG/"
-cp "$ROOT/linux/miniskydive_linux.py" "$PKG/linux/miniskydive_linux.py"
+cp "$ROOT/linux/dragondive_linux.py" "$PKG/linux/dragondive_linux.py"
 cp "$ROOT/linux/install_linux.sh" "$PKG/linux/install_linux.sh"
 cp "$ROOT/linux/start_linux.sh" "$PKG/linux/start_linux.sh"
 chmod +x "$PKG/linux/install_linux.sh" "$PKG/linux/start_linux.sh"
 
 # 2. Bundle Silero VAD ONNX (~1.8 MB) + SenseVoice-Small int8 (~228 MB) + 256x256 PNG App Icon
-CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/miniskydive-build}"
+CACHE_DIR="${SKYDIVE_BUILD_CACHE:-$HOME/.cache/dragondive-build}"
 mkdir -p "$CACHE_DIR" "$PKG/models/sensevoice"
 
 SENSEVOICE_CACHE="$HOME/Library/Application Support/Skydive-Agent/models/sensevoice"
@@ -70,7 +70,7 @@ if [ -x "$ROOT/.venv/bin/python" ]; then
   if [ -n "$SILERO_ONNX" ] && [ -f "$SILERO_ONNX" ]; then
     cp "$SILERO_ONNX" "$PKG/models/silero_vad.onnx"
   fi
-  "$ROOT/.venv/bin/python" - "$ROOT" "$PKG/assets/miniskydive.png" <<'PY'
+  "$ROOT/.venv/bin/python" - "$ROOT" "$PKG/assets/dragondive.png" <<'PY'
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
@@ -101,7 +101,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 VENV_PY="$ROOT/.venv/bin/python"
-READY_STAMP="$ROOT/.venv/.miniskydive_linux_ready"
+READY_STAMP="$ROOT/.venv/.dragondive_linux_ready"
 USER_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/skydive-agent/models"
 CACHE_DATA="$HOME/.cache/skydive-agent/models"
 mkdir -p "$USER_DATA" "$CACHE_DATA/sensevoice"
@@ -121,7 +121,7 @@ if [ -f "$READY_STAMP" ] && [ -x "$VENV_PY" ]; then
   exit 0
 fi
 
-echo "==> MiniSkydive first-launch setup (Linux x86_64)..."
+echo "==> DragonDive first-launch setup (Linux x86_64)..."
 
 UV_BIN="$(find "$ROOT/runtime" -type f -name uv -perm -111 2>/dev/null | head -n 1 || true)"
 if [ -z "$UV_BIN" ] && command -v uv >/dev/null 2>&1; then
@@ -159,33 +159,33 @@ else
 fi
 
 date -Iseconds > "$READY_STAMP"
-echo "[OK] MiniSkydive Linux runtime ready!"
+echo "[OK] DragonDive Linux runtime ready!"
 SH
 chmod +x "$PKG/runtime/bootstrap.sh"
 
-# 5. Cross-compile static native Linux x86_64 ELF launcher `MiniSkydive`
-echo "==> Cross-compiling native Linux x86_64 launcher MiniSkydive ..."
+# 5. Cross-compile static native Linux x86_64 ELF launcher `DragonDive`
+echo "==> Cross-compiling native Linux x86_64 launcher DragonDive ..."
 (
   cd "$ROOT/linux/launcher"
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$PKG/MiniSkydive" ./cmd/launcher
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$PKG/DragonDive" ./cmd/launcher
 )
-chmod +x "$PKG/MiniSkydive"
+chmod +x "$PKG/DragonDive"
 
 # 6. Build portable .tar.gz archive
 rm -f "$TAR_PATH" "$RUN_PATH"
-COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "$TAR_PATH" "MiniSkydive-Linux"
+COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "$TAR_PATH" "DragonDive-Linux"
 TAR_SHA="$(shasum -a 256 "$TAR_PATH" | awk '{print $1}')"
 echo "==> Linux portable archive ready: $TAR_PATH ($(du -h "$TAR_PATH" | awk '{print $1}'))"
 echo "    SHA-256: $TAR_SHA"
 
-# 7. Build single-file self-extracting `.run` installer (`MiniSkydive-Linux-x86_64.run`)
+# 7. Build single-file self-extracting `.run` installer (`DragonDive-Linux-x86_64.run`)
 cat > "$STAGE/installer_header.sh" <<EOF
 #!/usr/bin/env bash
-# MiniSkydive Self-Extracting Linux x86_64 Installer
+# DragonDive Self-Extracting Linux x86_64 Installer
 set -euo pipefail
 
 EXPECTED_SHA256="$TAR_SHA"
-INSTALL_DIR="\${MINISKYDIVE_INSTALL_DIR:-\${XDG_DATA_HOME:-\$HOME/.local/share}/MiniSkydive}"
+INSTALL_DIR="\${DRAGONDIVE_INSTALL_DIR:-\${XDG_DATA_HOME:-\$HOME/.local/share}/DragonDive}"
 NO_LAUNCH=0
 
 while [ \$# -gt 0 ]; do
@@ -208,8 +208,8 @@ while [ \$# -gt 0 ]; do
   esac
 done
 
-ARCHIVE_LINE="\$(awk '/^__MINISKYDIVE_PAYLOAD_BELOW__\$/ {print NR + 1; exit 0;}' "\$0")"
-TMP_TGZ="\$(mktemp "\${TMPDIR:-/tmp}/miniskydive-payload.XXXXXX.tar.gz")"
+ARCHIVE_LINE="\$(awk '/^__DRAGONDIVE_PAYLOAD_BELOW__\$/ {print NR + 1; exit 0;}' "\$0")"
+TMP_TGZ="\$(mktemp "\${TMPDIR:-/tmp}/dragondive-payload.XXXXXX.tar.gz")"
 trap 'rm -f "\$TMP_TGZ"' EXIT
 
 tail -n +"\$ARCHIVE_LINE" "\$0" > "\$TMP_TGZ"
@@ -226,39 +226,39 @@ if [ "\$ACTUAL_SHA" != "\$EXPECTED_SHA256" ]; then
   exit 1
 fi
 
-echo "==> Installing MiniSkydive into \$INSTALL_DIR ..."
+echo "==> Installing DragonDive into \$INSTALL_DIR ..."
 mkdir -p "\$INSTALL_DIR"
 tar -xzf "\$TMP_TGZ" --strip-components=1 -C "\$INSTALL_DIR"
-chmod +x "\$INSTALL_DIR/MiniSkydive" "\$INSTALL_DIR/runtime/bootstrap.sh" "\$INSTALL_DIR/linux/start_linux.sh"
+chmod +x "\$INSTALL_DIR/DragonDive" "\$INSTALL_DIR/runtime/bootstrap.sh" "\$INSTALL_DIR/linux/start_linux.sh"
 
 if [ "\$NO_LAUNCH" != "1" ]; then
   BIN_DIR="\$HOME/.local/bin"
   APP_DIR="\${XDG_DATA_HOME:-\$HOME/.local/share}/applications"
   mkdir -p "\$BIN_DIR" "\$APP_DIR"
-  ln -sf "\$INSTALL_DIR/MiniSkydive" "\$BIN_DIR/miniskydive"
-  cat > "\$APP_DIR/miniskydive.desktop" <<DESKTOP
+  ln -sf "\$INSTALL_DIR/DragonDive" "\$BIN_DIR/dragondive"
+  cat > "\$APP_DIR/dragondive.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=MiniSkydive
+Name=DragonDive
 Comment=7x24 Full-Duplex Desktop & Mobile AI Companion
-Exec=\$INSTALL_DIR/MiniSkydive
-Icon=\$INSTALL_DIR/assets/miniskydive.png
+Exec=\$INSTALL_DIR/DragonDive
+Icon=\$INSTALL_DIR/assets/dragondive.png
 Terminal=false
 Categories=Utility;Accessibility;Development;
 StartupNotify=false
 DESKTOP
-  chmod +x "\$APP_DIR/miniskydive.desktop"
-  echo "[OK] Installed CLI symlink: \$BIN_DIR/miniskydive"
-  echo "[OK] Installed desktop entry: \$APP_DIR/miniskydive.desktop"
+  chmod +x "\$APP_DIR/dragondive.desktop"
+  echo "[OK] Installed CLI symlink: \$BIN_DIR/dragondive"
+  echo "[OK] Installed desktop entry: \$APP_DIR/dragondive.desktop"
   if [ "\$(uname -s)" = "Linux" ]; then
-    echo "==> Launching MiniSkydive..."
-    exec "\$INSTALL_DIR/MiniSkydive"
+    echo "==> Launching DragonDive..."
+    exec "\$INSTALL_DIR/DragonDive"
   fi
 fi
 
-echo "[OK] MiniSkydive extracted cleanly to \$INSTALL_DIR"
+echo "[OK] DragonDive extracted cleanly to \$INSTALL_DIR"
 exit 0
-__MINISKYDIVE_PAYLOAD_BELOW__
+__DRAGONDIVE_PAYLOAD_BELOW__
 EOF
 
 cat "$STAGE/installer_header.sh" "$TAR_PATH" > "$RUN_PATH"
@@ -267,8 +267,8 @@ chmod +x "$RUN_PATH"
 # Verify `.run` self-extracting installer integrity right now
 VERIFY_DIR="$STAGE/verify_extract"
 "$RUN_PATH" --target "$VERIFY_DIR" --no-launch
-test -x "$VERIFY_DIR/MiniSkydive"
-test -f "$VERIFY_DIR/linux/miniskydive_linux.py"
+test -x "$VERIFY_DIR/DragonDive"
+test -f "$VERIFY_DIR/linux/dragondive_linux.py"
 test -f "$VERIFY_DIR/runtime/bootstrap.sh"
 
 RUN_SHA="$(shasum -a 256 "$RUN_PATH" | awk '{print $1}')"

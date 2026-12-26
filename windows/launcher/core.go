@@ -18,11 +18,11 @@ import (
 const (
 	DefaultPort           = 8790
 	DefaultStartupTimeout = 90 * time.Second
-	ReadyStampFileName    = ".miniskydive_win_ready_v2"
+	ReadyStampFileName    = ".dragondive_win_ready_v2"
 )
 
 // ExtractZipSafely extracts zipBytes into destDir, stripping an optional single top-level prefix
-// ("MiniSkydive-Windows/") and rejecting any zip-slip path traversal entries.
+// ("DragonDive-Windows/") and rejecting any zip-slip path traversal entries.
 func ExtractZipSafely(zipBytes []byte, destDir string, stripPrefix string) (int, error) {
 	if len(zipBytes) == 0 {
 		return 0, errors.New("empty zip payload")
@@ -93,8 +93,8 @@ func ExtractZipSafely(zipBytes []byte, destDir string, stripPrefix string) (int,
 	return written, nil
 }
 
-// IsHealthyMiniSkydive checks whether healthURL returns HTTP 200 with a MiniSkydive JSON status payload.
-func IsHealthyMiniSkydive(healthURL string, reqTimeout time.Duration) bool {
+// IsHealthyDragonDive checks whether healthURL returns HTTP 200 with a DragonDive JSON status payload.
+func IsHealthyDragonDive(healthURL string, reqTimeout time.Duration) bool {
 	if reqTimeout <= 0 {
 		reqTimeout = 900 * time.Millisecond
 	}
@@ -148,13 +148,13 @@ func WaitForBrainReady(healthURL string, timeout time.Duration, interval time.Du
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		if IsHealthyMiniSkydive(healthURL, 900*time.Millisecond) {
+		if IsHealthyDragonDive(healthURL, 900*time.Millisecond) {
 			return nil
 		}
 		if procDone != nil {
 			select {
 			case exitErr := <-procDone:
-				if IsHealthyMiniSkydive(healthURL, 500*time.Millisecond) {
+				if IsHealthyDragonDive(healthURL, 500*time.Millisecond) {
 					return nil
 				}
 				return fmt.Errorf("local runtime process exited prematurely (%s)", formatProcessExit(exitErr))
@@ -174,7 +174,7 @@ func WaitForBrainReady(healthURL string, timeout time.Duration, interval time.Du
 			select {
 			case exitErr := <-procDone:
 				timer.Stop()
-				if IsHealthyMiniSkydive(healthURL, 500*time.Millisecond) {
+				if IsHealthyDragonDive(healthURL, 500*time.Millisecond) {
 					return nil
 				}
 				return fmt.Errorf("local runtime process exited prematurely (%s)", formatProcessExit(exitErr))
@@ -205,7 +205,7 @@ func CanBindLoopbackPort(port int) bool {
 	return true
 }
 
-// SelectRuntimePort returns preferredPort if a healthy MiniSkydive brain is already listening on it
+// SelectRuntimePort returns preferredPort if a healthy DragonDive brain is already listening on it
 // or if it can be bound cleanly; otherwise it automatically falls back to an available loopback port
 // so Windows Hyper-V/WSL2 WinNAT port reservations or port conflicts on 8790 never break startup.
 func SelectRuntimePort(preferredPort int) (port int, alreadyRunning bool, err error) {
@@ -213,7 +213,7 @@ func SelectRuntimePort(preferredPort int) (port int, alreadyRunning bool, err er
 		preferredPort = DefaultPort
 	}
 	prefHealth := fmt.Sprintf("http://127.0.0.1:%d/health", preferredPort)
-	if IsHealthyMiniSkydive(prefHealth, 500*time.Millisecond) {
+	if IsHealthyDragonDive(prefHealth, 500*time.Millisecond) {
 		return preferredPort, true, nil
 	}
 	if CanBindLoopbackPort(preferredPort) {
@@ -224,7 +224,7 @@ func SelectRuntimePort(preferredPort int) (port int, alreadyRunning bool, err er
 		if cand > 65535 {
 			break
 		}
-		if IsHealthyMiniSkydive(fmt.Sprintf("http://127.0.0.1:%d/health", cand), 150*time.Millisecond) {
+		if IsHealthyDragonDive(fmt.Sprintf("http://127.0.0.1:%d/health", cand), 150*time.Millisecond) {
 			return cand, true, nil
 		}
 		if CanBindLoopbackPort(cand) {
@@ -276,10 +276,10 @@ func BuildBrainArgs(rootDir string, target string, port int) []string {
 	}
 }
 
-// BuildClientArgs constructs the CLI arguments for `windows/miniskydive_win.py`.
+// BuildClientArgs constructs the CLI arguments for `windows/dragondive_win.py`.
 func BuildClientArgs(rootDir string, port int, ownsBackend bool) []string {
 	args := []string{
-		filepath.Join(rootDir, "windows", "miniskydive_win.py"),
+		filepath.Join(rootDir, "windows", "dragondive_win.py"),
 		"--url", fmt.Sprintf("ws://127.0.0.1:%d/v1/session", port),
 	}
 	if ownsBackend {
@@ -308,23 +308,23 @@ func ReadLogTail(logPath string, maxBytes int) string {
 	return strings.TrimSpace(string(trimmed))
 }
 
-// ResolveInstallDir chooses `%LOCALAPPDATA%\Programs\MiniSkydive` on Windows.
+// ResolveInstallDir chooses `%LOCALAPPDATA%\Programs\DragonDive` on Windows.
 func ResolveInstallDir() (string, error) {
-	if override := strings.TrimSpace(os.Getenv("MINISKYDIVE_INSTALL_DIR")); override != "" {
+	if override := strings.TrimSpace(os.Getenv("DRAGONDIVE_INSTALL_DIR")); override != "" {
 		return override, nil
 	}
 	if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
-		return filepath.Join(localAppData, "Programs", "MiniSkydive"), nil
+		return filepath.Join(localAppData, "Programs", "DragonDive"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, "AppData", "Local", "Programs", "MiniSkydive"), nil
+	return filepath.Join(home, "AppData", "Local", "Programs", "DragonDive"), nil
 }
 
 // LaunchApp boots first-time setup if needed, ensures the local brain server is running,
-// and launches the MiniSkydive Windows Floating Bar & Overlay.
+// and launches the DragonDive Windows Floating Bar & Overlay.
 func LaunchApp(rootDir string, phoneMode bool, port int) error {
 	logDir := filepath.Join(rootDir, "runs")
 	_ = os.MkdirAll(logDir, 0o755)
@@ -395,7 +395,7 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			if lf != nil {
 				_ = lf.Close()
 			}
-			return fmt.Errorf("failed to start MiniSkydive brain: %w", err)
+			return fmt.Errorf("failed to start DragonDive brain: %w", err)
 		}
 		if lf != nil {
 			_ = lf.Close()
@@ -412,12 +412,12 @@ func LaunchApp(rootDir string, phoneMode bool, port int) error {
 			time.Sleep(80 * time.Millisecond)
 			tail := ReadLogTail(brainLogPath, 900)
 			if tail != "" {
-				return fmt.Errorf("MiniSkydive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent brain.log:\n%s", activePort, readyErr, tail)
+				return fmt.Errorf("DragonDive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent brain.log:\n%s", activePort, readyErr, tail)
 			}
 			if bootTail := ReadLogTail(bootstrapLogPath, 600); bootTail != "" {
-				return fmt.Errorf("MiniSkydive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent bootstrap.log:\n%s", activePort, readyErr, bootTail)
+				return fmt.Errorf("DragonDive local runtime failed on 127.0.0.1:%d (%v).\n\nRecent bootstrap.log:\n%s", activePort, readyErr, bootTail)
 			}
-			return fmt.Errorf("MiniSkydive local runtime did not become ready on 127.0.0.1:%d (%v; check %s)", activePort, readyErr, brainLogPath)
+			return fmt.Errorf("DragonDive local runtime did not become ready on 127.0.0.1:%d (%v; check %s)", activePort, readyErr, brainLogPath)
 		}
 		ownsBackend = true
 	}

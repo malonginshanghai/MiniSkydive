@@ -146,7 +146,7 @@ def build_realtime_endpoint(cfg: LLMConfig, provider: str) -> tuple[str, dict[st
 
 def build_realtime_system_prompt() -> str:
     return (
-        "You are MiniSkydive, a real-time 7x24 desktop & mobile visual AI companion with direct GUI control.\n"
+        "You are DragonDive, a real-time 7x24 desktop & mobile visual AI companion with direct GUI control.\n"
         "Output ONLY executable action lines (one command per line, NO markdown fences, NO prose explanations).\n"
         "All screen coordinates use a 0..1000 normalized grid where X is HORIZONTAL (0=left, 1000=right) "
         "and Y is VERTICAL (0=top, 1000=bottom).\n"
@@ -171,7 +171,7 @@ def build_realtime_system_prompt() -> str:
         "  noop\n"
         "Rules:\n"
         "1. When answering a question or greeting without needing GUI clicks, emit `say \"...\"` followed by `done \"answered\"`.\n"
-        "2. When performing GUI steps that change the screen (e.g. open_app, click), emit the immediate safe action(s) and stop so you can verify the updated screenshot on the next turn before emitting `done`.\n"
+        "2. When performing GUI steps that change the screen (e.g. open_app, click), emit ONE immediate safe action and stop so you can verify the updated screenshot on the next turn before emitting `done`.\n"
         "3. Always put horizontal X first and vertical Y second (`click X Y left`)."
     )
 
@@ -267,6 +267,9 @@ class RealtimeSessionBridge:
         self._last_video_sent_at: float = 0.0
         self._frame_dirty_for_openai: bool = True
         self._last_openai_frame_seq: int = -1
+        self._sent_frame: ScreenFrame | None = None
+        self._turn_frame: ScreenFrame | None = None
+        self._turn_error: str | None = None
 
         # Current turn / multi-step task tracking
         self._line_buf: str = ""
@@ -362,6 +365,8 @@ class RealtimeSessionBridge:
     def _reset_turn_state(self, *, reset_steps: bool = False) -> None:
         self._line_buf = ""
         self._turn_acted_gui = False
+        self._turn_frame = None
+        self._turn_error = None
         self._turn_saw_terminal = False
         self._turn_any_cmd = False
         self._turn_cancelled = False
@@ -418,6 +423,7 @@ class RealtimeSessionBridge:
         if not await self.ensure_connected():
             return
         self._last_video_sent_at = now
+        self._sent_frame = frame
         b64 = base64.b64encode(frame.jpeg_bytes).decode("ascii")
         await self._ws_send(
             {
@@ -437,6 +443,7 @@ class RealtimeSessionBridge:
             return
         self._frame_dirty_for_openai = False
         self._last_openai_frame_seq = frame.seq
+        self._sent_frame = frame
         b64 = base64.b64encode(frame.jpeg_bytes).decode("ascii")
         await self._ws_send(
             {
@@ -480,6 +487,7 @@ class RealtimeSessionBridge:
         await self._set_label("Working", "Action")
 
         frame = self._get_latest_frame()
+        self._sent_frame = frame if self.provider != "openai_realtime" or self._openai_supports_image else None
         if self.provider == "openai_realtime":
             self._last_openai_goal = goal
             content_parts: list[dict[str, Any]] = []
@@ -520,6 +528,10 @@ class RealtimeSessionBridge:
             return
         if self.last_ttft_ms is None and self._turn_t0 > 0:
             self.last_ttft_ms = round((time.perf_counter() - self._turn_t0) * 1000.0, 1)
+        # Bind even a partially streamed command to the image already sent.
+        # A frame arriving while parsing must not retarget a pending action.
+        if not self._line_buf and not self._turn_any_cmd and self._turn_frame is None:
+            self._turn_frame = self._sent_frame
         self._line_buf += chunk
         while "\n" in self._line_buf:
             line, self._line_buf = self._line_buf.split("\n", 1)
@@ -543,7 +555,7 @@ class RealtimeSessionBridge:
             if item is None:
                 await self._on_turn_finished()
                 continue
-            if self._turn_cancelled:
+            if self._turn_cancelled or self._turn_acted_gui or self._turn_saw_terminal or self._turn_error:
                 continue
             raw_line = item.strip().strip("`")
             if not raw_line or raw_line.lower() in ("plaintext", "text", "bash"):
@@ -562,9 +574,14 @@ class RealtimeSessionBridge:
                 self._active_turn_opened_task = True
                 await self._open_task("Realtime voice command")
 
-            frame = self._get_latest_frame()
+            # A spoken answer has no pending desktop command to acknowledge.
+            if verb == "done" and self._step_count == 0:
+                continue
+            frame = self._turn_frame
             mapped_cmd = _convert_norm1000_cmd_to_session_space(parsed, frame, self._get_coord_space())
-            await self._execute_action(mapped_cmd, frame)
+            result = await self._execute_action(mapped_cmd, frame)
+            if not result.ok:
+                self._turn_error = (result.error or "action_failed").split(":")[0]
 
     async def _on_turn_finished(self) -> None:
         if self._turn_cancelled:
@@ -572,6 +589,13 @@ class RealtimeSessionBridge:
         self._step_count += 1
         max_steps = max(1, self._get_max_steps())
 
+        if self._turn_error or not self._turn_any_cmd:
+            if self._active_turn_opened_task:
+                self._active_turn_opened_task = False
+                await self._close_task("paused", self._turn_error or "no_action")
+            self._reset_turn_state()
+            await self._set_label("Listening", None)
+            return
         if self._turn_acted_gui and not self._turn_saw_terminal:
             if self._step_count >= max_steps:
                 if self._active_turn_opened_task:
@@ -583,9 +607,17 @@ class RealtimeSessionBridge:
             # Closed-loop GUI continuation: pull fresh post-action confirmation screenshot & request next step!
             await self._set_label("Working", "Planning")
             cur_seq = (self._get_latest_frame().seq + 1) if self._get_latest_frame() else self._step_count
+            requested_at = time.time()
             fresh = await self._capture_fresh(cur_seq)
-            next_frame = fresh or self._get_latest_frame()
             if self._turn_cancelled:
+                return
+            next_frame = fresh or self._get_latest_frame()
+            if (self._turn_frame and self._turn_frame.front_window
+                    and (not next_frame or not next_frame.front_window or next_frame.ts < requested_at)):
+                self._active_turn_opened_task = False
+                await self._close_task("paused", "missing_focus_frame")
+                self._reset_turn_state()
+                await self._set_label("Listening", None)
                 return
             self._reset_turn_state(reset_steps=False)
             await self._set_label("Working", "Action")
@@ -612,6 +644,7 @@ class RealtimeSessionBridge:
                     b64 = base64.b64encode(next_frame.jpeg_bytes).decode("ascii")
                     parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
                     self._last_video_sent_at = time.monotonic()
+                    self._sent_frame = next_frame
                 parts.append({"text": cont_prompt})
                 await self._ws_send(
                     {
@@ -626,6 +659,7 @@ class RealtimeSessionBridge:
         if self._active_turn_opened_task:
             self._active_turn_opened_task = False
             await self._close_task("completed", "completed")
+        self._reset_turn_state(reset_steps=True)
         await self._set_label("Listening", None)
 
     async def _connection_loop(self, provider: str, expected_sig: tuple[str, str, str, str]) -> None:

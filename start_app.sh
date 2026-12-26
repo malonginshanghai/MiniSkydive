@@ -11,7 +11,7 @@ if [ -f "$ROOT/.env.local" ]; then
   set +a
 fi
 
-APP="$ROOT/app/build/MiniSkydive.app"
+APP="$ROOT/app/build/DragonDive.app"
 LOG_DIR="$HOME/Library/Logs/Skydive-Agent"
 LOG_FILE="$LOG_DIR/brain.log"
 CONFIG_FILE="${SKYDIVE_CONFIG_FILE:-$ROOT/config.toml}"
@@ -135,14 +135,24 @@ case "$MODE" in
     ensure_remote_tunnel
     check_services
     if [ ! -d "$APP" ]; then
-      echo "[..] Building MiniSkydive.app..."
+      echo "[..] Building DragonDive.app..."
       "$ROOT/app/scripts/bundle.sh"
     fi
-    ensure_brain
-    pkill -x MiniSkydive 2>/dev/null || true
+    # For the stock DeepSeek setup the native launcher passes its saved API
+    # key to the Python child. Pre-starting an unauthenticated server here
+    # would make the app skip that step. Preserve explicit script overrides.
+    saved_url="$(defaults read ai.dragondive.app ms.saved.llmBaseURL 2>/dev/null || true)"
+    if [[ "${LLM_URL%/}" == "https://api.deepseek.com" || "${LLM_URL%/}" == "https://api.deepseek.com/v1" ]] &&
+       [[ "${saved_url%/}" == "${LLM_URL%/}" && "$PORT_BRAIN" == 8790 && "$CONFIG_FILE" == "$ROOT/config.toml" ]] &&
+       [[ -z "${SKYDIVE_API_TOKEN:-}${SKYDIVE_LLM_API_KEY:-}${SKYDIVE_DS_LLM_API_KEY:-}" ]]; then
+      echo "[OK] DragonDive will start the local runtime with its saved DeepSeek settings."
+    else
+      ensure_brain
+    fi
+    pkill -x DragonDive 2>/dev/null || true
     pkill -x Skydive-Agent 2>/dev/null || true
     sleep 0.3
-    echo "[OK] Launching MiniSkydive.app..."
+    echo "[OK] Launching DragonDive.app..."
     open "$APP"
     ;;
   brain)
@@ -157,16 +167,16 @@ case "$MODE" in
     check_services
     ;;
   stop)
-    pkill -x MiniSkydive 2>/dev/null || true
+    pkill -x DragonDive 2>/dev/null || true
     pkill -x Skydive-Agent 2>/dev/null || true
     pkill -f "skydive_agent\.cli serve|skydive-agent serve" 2>/dev/null || true
     if [ "${2:-}" = "--all" ]; then
       pkill -f "127.0.0.1:8000:127.0.0.1:8000" 2>/dev/null || true
       pkill -f "127.0.0.1:8002:127.0.0.1:8002" 2>/dev/null || true
       pkill -f "127.0.0.1:${PORT_ASR}:127.0.0.1:8001" 2>/dev/null || true
-      echo "[OK] Stopped MiniSkydive.app, brain, and SSH tunnel."
+      echo "[OK] Stopped DragonDive.app, brain, and SSH tunnel."
     else
-      echo "[OK] Stopped MiniSkydive.app and brain (run '$0 stop --all' to also close SSH tunnel)."
+      echo "[OK] Stopped DragonDive.app and brain (run '$0 stop --all' to also close SSH tunnel)."
     fi
     ;;
   doctor)

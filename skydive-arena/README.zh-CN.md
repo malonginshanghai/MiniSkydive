@@ -2,7 +2,7 @@
   <h1>Skydive-Arena</h1>
   <p><strong>面向全双工实时人机桌面协作的受控交互评测基准</strong></p>
   <p>
-    <a href="README.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong> &nbsp;|&nbsp; <a href="https://arxiv.org/pdf/2612.35593">📄 论文 (arXiv)</a> &nbsp;|&nbsp; <a href="../README.zh-CN.md">← 返回 MiniSkydive 主页</a>
+    <a href="README.md">English</a> &nbsp;|&nbsp; <strong>简体中文</strong> &nbsp;|&nbsp; <a href="https://arxiv.org/pdf/2612.35593">📄 论文 (arXiv)</a> &nbsp;|&nbsp; <a href="../README.zh-CN.md">← 返回 DragonDive 主页</a>
   </p>
 </div>
 
@@ -79,7 +79,7 @@ python3 skydive-arena/check.py          # 运行全部 13 项任务的中英文�
 | Qwen3-Omni-30B | 0 | 115 | 130 | 0 | 0 | 21 | 201 | 59 | 0 | 0 | 70 | 0 | 0 | 45.8 |
 | MiniCPM-o 4.5 | 0 | 39 | 0 | 0 | 0 | 71 | 0 | 0 | 0 | 0 | 50 | 0 | 0 | 12.3 |
 | *本文方法* | | | | | | | | | | | | | | |
-| **MiniSkydive (Ours)** | **355** | 316 | **330** | 93 | 52 | 680 | **889** | **934** | **546** | **37** | **924** | **277** | **456** | **453.0** |
+| **DragonDive (Ours)** | **355** | 316 | **330** | 93 | 52 | 680 | **889** | **934** | **546** | **37** | **924** | **277** | **456** | **453.0** |
 
 ---
 

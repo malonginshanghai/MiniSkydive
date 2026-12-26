@@ -442,7 +442,7 @@ def test_idle_watch_backoff_prevents_noop_bloat_and_resets_on_user_input(tmp_pat
                 "type": "session.create",
                 "id": "c1",
                 "ts": 0.0,
-                "data": {"client": "MiniSkydive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
+                "data": {"client": "DragonDive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
             })
             ws.receive_json()
             ws.receive_json()
@@ -516,7 +516,7 @@ def test_idle_watch_noop_never_sticks_ui_label_on_action(tmp_path):
                 "type": "session.create",
                 "id": "c1",
                 "ts": 0.0,
-                "data": {"client": "MiniSkydive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
+                "data": {"client": "DragonDive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
             })
             ev1 = ws.receive_json()
             ev2 = ws.receive_json()
@@ -568,7 +568,7 @@ def test_runtime_exception_closes_active_task_and_resets_label_to_listening(tmp_
                 "type": "session.create",
                 "id": "c1",
                 "ts": 0.0,
-                "data": {"client": "MiniSkydive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
+                "data": {"client": "DragonDive/0.2", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True},
             })
             assert ws.receive_json()["type"] == "session.created"
             assert ws.receive_json()["data"]["label"] == "Listening"
@@ -661,7 +661,7 @@ def test_single_esc_or_stop_prevents_watch_from_resurrecting_stopped_task(tmp_pa
 
     with TestClient(app) as client:
         with client.websocket_connect("/v1/session") as ws:
-            ws.send_json({"type": "session.create", "id": "c1", "ts": 0.0, "data": {"client": "MiniSkydive/1.0", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True}})
+            ws.send_json({"type": "session.create", "id": "c1", "ts": 0.0, "data": {"client": "DragonDive/1.0", "displays": [], "modes": ["drive"], "mode": "drive", "drive_consent": True}})
             ws.receive_json(); ws.receive_json()
             ws.send_bytes(MEDIA_HEADER.pack(1, 0.1, 1) + _jpeg(color=(40, 40, 40)))
             ws.send_json({"type": "input.text.append", "id": "t1", "ts": 0.2, "data": {"text": "播放周杰伦的歌"}})

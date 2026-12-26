@@ -176,6 +176,8 @@ class UnifiedDualModeLLM:
         }
         if key := sanitize_api_token(self.cfg.api_key()):
             headers["Authorization"] = f"Bearer {key}"
+        elif self._is_deepseek_cloud():
+            raise RuntimeError("缺少 DeepSeek API Key。请点悬浮栏的钥匙图标，在 LLM Key 中填写密钥并点击 Save & Apply。")
         if self._is_opencode_endpoint():
             headers["x-opencode-session"] = safe_sid if safe_sid.startswith("ses_") else f"ses_{safe_sid}"
         return headers
@@ -191,8 +193,15 @@ class UnifiedDualModeLLM:
         (`none` disables thinking). Without it the model always thinks first, adding
         1.5-4 s of latency before the very first action token of every fast turn.
         """
-        u = (self.cfg.base_url or "").strip().lower()
-        return "api.deepseek.com" in u
+        try:
+            return httpx.URL((self.cfg.base_url or "").strip()).host == "api.deepseek.com"
+        except httpx.InvalidURL:
+            return False
+
+    def _check_deepseek_auth(self, response: httpx.Response) -> None:
+        if response.status_code == 401 and self._is_deepseek_cloud():
+            # Never forward an authentication response that may echo the key.
+            raise RuntimeError("DeepSeek 认证失败（401）。请点悬浮栏的钥匙图标，更新 LLM Key 并点击 Save & Apply。")
 
     def uses_remote_prefix_cache(self) -> bool:
         """True when the provider keeps its own server-side prompt-prefix cache.
@@ -263,6 +272,7 @@ class UnifiedDualModeLLM:
     async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
         await self._ensure_dedup_probe()
         self.last_usage = {}
+        self.last_finish_reason = None
         self.last_ttft_ms = None
         t0 = time.perf_counter()
 
@@ -273,6 +283,7 @@ class UnifiedDualModeLLM:
             yielded_any = False
             try:
                 async with self._client.stream("POST", self._endpoint(), headers=self._headers(), json=payload) as resp:
+                    self._check_deepseek_auth(resp)
                     if resp.status_code == 409 and attempt == 0:
                         raw_err = await resp.aread()
                         try:
@@ -307,6 +318,8 @@ class UnifiedDualModeLLM:
                         choices = ev.get("choices") or []
                         if not choices:
                             continue
+                        if choices[0].get("finish_reason"):
+                            self.last_finish_reason = choices[0]["finish_reason"]
                         delta = choices[0].get("delta") or {}
                         content = delta.get("content")
                         if content:
@@ -316,6 +329,10 @@ class UnifiedDualModeLLM:
                             yield content
                     break
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadTimeout) as exc:
+                # A pooled connection can close before headers arrive. Retry
+                # once only while no action fragment has reached the parser.
+                if attempt == 0 and not yielded_any and isinstance(exc, httpx.RemoteProtocolError):
+                    continue
                 if not yielded_any and self._activate_fallback(type(exc).__name__):
                     force_keys = None
                     continue
@@ -336,6 +353,7 @@ class UnifiedDualModeLLM:
                     force_keys = None
                     continue
                 raise
+            self._check_deepseek_auth(resp)
             if resp.status_code == 409 and attempt == 0:
                 try:
                     missing = set(resp.json().get("missing_keys") or [])
@@ -379,6 +397,7 @@ class UnifiedDualModeLLM:
             rescue_payload["max_tokens"] = 512
             rescue_payload["response_format"] = {"type": "json_object"}
             r2 = await self._client.post(self._endpoint(), headers=self._headers(), json=rescue_payload)
+            self._check_deepseek_auth(r2)
             if r2.status_code < 400:
                 c2 = r2.json().get("choices") or []
                 m2 = c2[0].get("message") if c2 else {}

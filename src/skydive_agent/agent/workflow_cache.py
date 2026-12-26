@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-try:  # Pillow + numpy are core dependencies of MiniSkydive; guard for minimal envs.
+try:  # Pillow + numpy are core dependencies of DragonDive; guard for minimal envs.
     import numpy as np
     from PIL import Image
 except Exception:  # pragma: no cover - only hit in stripped test environments
@@ -190,7 +190,10 @@ class WorkflowCache:
                 if not self._goal_match(gk, str(entry.get("goal_key", ""))):
                     continue
                 actions = entry.get("actions") or []
-                if not actions:
+                if not actions or len(actions) > self.max_actions:
+                    continue
+                # Older versions silently truncated workflows at the length limit.
+                if len(actions) == self.max_actions and not entry.get("complete_chain"):
                     continue
                 sim = self.similarity(entry.get("start_thumb"), start_thumb)
                 if sim < self.start_min_similarity:
@@ -251,7 +254,9 @@ class WorkflowCache:
             return None
         gk = normalize_goal(goal)
         clean: list[dict[str, Any]] = []
-        for act in actions[: self.max_actions]:
+        if len(actions) > self.max_actions:
+            return None  # A truncated workflow cannot reproduce the verified result.
+        for act in actions:
             verb = str(act.get("verb", "")).strip().lower()
             if not verb:
                 continue
@@ -266,6 +271,7 @@ class WorkflowCache:
             "start_thumb": self._encode(start_thumb),
             "final_thumb": self._encode(final_thumb),
             "actions": clean,
+            "complete_chain": True,
             "hits": 0,
             "created_at": time.time(),
             "last_used_at": time.time(),

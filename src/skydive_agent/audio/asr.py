@@ -45,7 +45,7 @@ def default_local_asr_dir() -> Path:
     if sys.platform == "win32":
         local_appdata = os.environ.get("LOCALAPPDATA")
         base = Path(local_appdata) if local_appdata else (Path.home() / "AppData" / "Local")
-        return base / "MiniSkydive" / "models" / "sensevoice"
+        return base / "DragonDive" / "models" / "sensevoice"
     return Path.home() / ".cache" / "skydive-agent" / "models" / "sensevoice"
 
 
@@ -90,7 +90,7 @@ def ensure_sensevoice_model(model_dir: Path) -> Path:
             url = f"{base}/{fname}"
             try:
                 print(f"[ASR] Downloading built-in SenseVoice-Small ({fname}) -> {dst} ...", flush=True)
-                req = urllib.request.Request(url, headers={"User-Agent": "MiniSkydive/0.2"})
+                req = urllib.request.Request(url, headers={"User-Agent": "DragonDive/0.2"})
                 with urllib.request.urlopen(req, timeout=15) as resp, tmp.open("wb") as out:
                     while chunk := resp.read(256 * 1024):
                         out.write(chunk)
@@ -208,14 +208,16 @@ class LocalSenseVoiceASR:
             stream.accept_waveform(rate, samples)
             rec.decode_stream(stream)
             raw = str(stream.result.text or "").strip()
-        return correct_asr_text(raw, lexicon=self._lexicon)
+        return raw
 
     async def prewarm(self) -> None:
         await asyncio.to_thread(self._ensure_loaded_sync)
 
-    async def transcribe(self, pcm: bytes, rate: int) -> ASREvent:
+    async def transcribe(self, pcm: bytes, rate: int, *, raw_text: bool = False) -> ASREvent:
         t0 = time.perf_counter()
         text = await asyncio.to_thread(self._transcribe_sync, pcm, rate)
+        if not raw_text:
+            text = correct_asr_text(text, lexicon=self._lexicon)
         return ASREvent(text=text, is_final=True, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
 
     async def aclose(self) -> None:
@@ -230,7 +232,7 @@ class HttpFastASR:
         self._client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=5.0))
         self._lexicon = get_lexicon(getattr(cfg, "lexicon_path", ""))
 
-    async def transcribe(self, pcm: bytes, rate: int) -> ASREvent:
+    async def transcribe(self, pcm: bytes, rate: int, *, raw_text: bool = False) -> ASREvent:
         t0 = time.perf_counter()
         headers = {}
         if key := self.cfg.api_key():
@@ -252,7 +254,9 @@ class HttpFastASR:
             text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else str(payload).strip()
         except Exception:
             text = resp.text.strip()
-        return ASREvent(text=correct_asr_text(text, lexicon=self._lexicon), is_final=True, elapsed_ms=elapsed_ms)
+        if not raw_text:
+            text = correct_asr_text(text, lexicon=self._lexicon)
+        return ASREvent(text=text, is_final=True, elapsed_ms=elapsed_ms)
 
     async def aclose(self) -> None:
         if self._owns:
@@ -281,7 +285,7 @@ class WebSocketStreamingASR:
         qs = urlencode({"model": self.cfg.model, "sample_rate": rate, "language": self.cfg.language})
         return f"{url}{'&' if '?' in url else '?'}{qs}"
 
-    async def stream_utterance(self, pcm_chunks: AsyncIterator[bytes], rate: int) -> AsyncIterator[ASREvent]:
+    async def stream_utterance(self, pcm_chunks: AsyncIterator[bytes], rate: int, *, raw_text: bool = False) -> AsyncIterator[ASREvent]:
         t0 = time.perf_counter()
         headers = {"Authorization": f"Bearer {k}"} if (k := self.cfg.api_key()) else {}
         ws = await self._connect(self._ws_url(rate), headers)
@@ -307,7 +311,8 @@ class WebSocketStreamingASR:
                 if not text:
                     continue
                 is_final = bool(msg.get("is_final") or msg.get("final") or msg.get("type") == "final")
-                text = correct_asr_text(text, lexicon=self._lexicon)
+                if not raw_text:
+                    text = correct_asr_text(text, lexicon=self._lexicon, learn=is_final)
                 yield ASREvent(text=text, is_final=is_final, elapsed_ms=(time.perf_counter() - t0) * 1000.0)
             await send_task
         finally:
@@ -316,7 +321,7 @@ class WebSocketStreamingASR:
                 await asyncio.gather(send_task, return_exceptions=True)
             await ws.close()
 
-    async def transcribe(self, pcm: bytes, rate: int) -> ASREvent:
+    async def transcribe(self, pcm: bytes, rate: int, *, raw_text: bool = False) -> ASREvent:
         t0 = time.perf_counter()
 
         async def one_shot() -> AsyncIterator[bytes]:
@@ -326,7 +331,7 @@ class WebSocketStreamingASR:
 
         finals: list[str] = []
         last_partial = ""
-        async for ev in self.stream_utterance(one_shot(), rate):
+        async for ev in self.stream_utterance(one_shot(), rate, raw_text=raw_text):
             if ev.is_final:
                 finals.append(ev.text)
                 last_partial = ""
@@ -399,6 +404,14 @@ class DynamicASR:
             await self._http.aclose()
         if self._local is not None:
             await self._local.aclose()
+
+
+async def transcribe_for_session(asr: FastASR, pcm: bytes, rate: int) -> ASREvent:
+    """Defer lexicon learning until the session accepts a non-cancelled final."""
+    backend = asr._active_backend() if isinstance(asr, DynamicASR) else asr
+    if isinstance(backend, (LocalSenseVoiceASR, HttpFastASR, WebSocketStreamingASR)):
+        return await backend.transcribe(pcm, rate, raw_text=True)
+    return await backend.transcribe(pcm, rate)
 
 
 class MockASR:

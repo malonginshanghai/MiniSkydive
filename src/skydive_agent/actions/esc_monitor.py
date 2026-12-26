@@ -15,6 +15,8 @@ from typing import Callable
 
 SYNTHETIC_EVENT_TAG = 0x534B5944  # "SKYD"
 _ESC_KEYCODE = 53
+# Older installed clients can outlive the Python service during an upgrade.
+_SYNTHETIC_TAGS = {SYNTHETIC_EVENT_TAG, 0x05C7D1FE}
 
 
 class GlobalEscMonitor:
@@ -35,6 +37,17 @@ class GlobalEscMonitor:
         self._tap: object | None = None
         self._stop_flag = threading.Event()
         self._last_esc_ts: float = 0.0
+
+    def _key_down(self, keycode: int, tag: int, repeat: bool) -> None:
+        # Filter before double-press accounting. Never debounce a physical
+        # press just because the agent sent its own Escape a moment earlier.
+        if keycode != _ESC_KEYCODE or tag in _SYNTHETIC_TAGS or repeat or self._stop_flag.is_set():
+            return
+        now = time.monotonic()
+        is_double = 0 < self._last_esc_ts and now - self._last_esc_ts <= self._double_window_s
+        self._last_esc_ts = 0.0 if is_double else now
+        if not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._on_esc, is_double)
 
     def start(self) -> bool:
         if self._thread is not None:
@@ -66,13 +79,8 @@ class GlobalEscMonitor:
                         if keycode != _ESC_KEYCODE:
                             return event
                         tag = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData))
-                        if tag == SYNTHETIC_EVENT_TAG:
-                            return event
-                        now = time.monotonic()
-                        is_double = (now - self._last_esc_ts) <= self._double_window_s
-                        self._last_esc_ts = now
-                        if not self._loop.is_closed():
-                            self._loop.call_soon_threadsafe(self._on_esc, is_double)
+                        repeat = bool(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat))
+                        self._key_down(keycode, tag, repeat)
                     except Exception:
                         pass
                     return event

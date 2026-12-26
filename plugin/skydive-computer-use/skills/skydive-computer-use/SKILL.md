@@ -1,6 +1,6 @@
 ---
 name: skydive-computer-use
-description: Operate macOS, Windows 10/11, or a connected Android Phone (ADB) via the Skydive Computer Use MCP server — capture live screenshots, click/tap/type/scroll/drag with exact pixel coordinates, sketch smooth curves/shapes, launch apps/URLs, or delegate autonomous visual tasks to a running MiniSkydive daemon.
+description: Operate macOS, Windows 10/11, or a connected Android Phone (ADB) via the Skydive Computer Use MCP server — capture live screenshots, click/tap/type/scroll/drag with exact pixel coordinates, sketch smooth curves/shapes, launch apps/URLs, or delegate autonomous visual tasks to a running DragonDive daemon.
 ---
 
 # Skydive Computer Use
@@ -17,7 +17,7 @@ Use the `skydive-computer-use` MCP server to see and operate **macOS**, **Window
   - Keyboard / Hardware Keys: `type "text"` (supports Unicode/CJK), `press KEY` (`enter`, `esc`/`back`, `home`, `recent`, etc.), `hotkey KEY+KEY`
   - System / Timing: `open_app "App Name"` (e.g. `"Google Chrome"`, `"微信"`), `open_url "https://..."`, `wait MS`
 - **`computer_open`**: Convenience wrapper to open an app (`app`) or URL (`url`) directly on macOS, Windows, or Android (`target: "phone"`).
-- **`computer_delegate`**: Check health of a running `MiniSkydive` daemon (`http://127.0.0.1:8790`) or delegate a multi-step natural-language desktop/phone goal to it.
+- **`computer_delegate`**: Check health of a running `DragonDive` daemon (`http://127.0.0.1:8790`) or delegate a multi-step natural-language desktop/phone goal to it.
 
 ## Operating Procedure
 

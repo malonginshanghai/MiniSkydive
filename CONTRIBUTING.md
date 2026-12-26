@@ -1,6 +1,6 @@
-# Contributing to MiniSkydive / 贡献指南
+# Contributing to DragonDive / 贡献指南
 
-Thank you for your interest in contributing to **MiniSkydive**! / 感谢你参与 **MiniSkydive** 开源共建！
+Thank you for your interest in contributing to **DragonDive**! / 感谢你参与 **DragonDive** 开源共建！
 
 ---
 

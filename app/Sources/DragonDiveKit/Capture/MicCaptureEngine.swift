@@ -1,0 +1,550 @@
+import AVFoundation
+import CoreAudio
+import Foundation
+
+/// Clean-room AVAudioEngine microphone streamer outputting 24 kHz mono PCM16 chunks
+/// with macOS hardware Acoustic Echo Cancellation (AEC), automatic raw-mic fallback
+/// when virtual audio devices silence VoiceProcessingIO, and route-change auto-recovery.
+public final class MicCaptureEngine {
+    public var onPCMChunk: ((Data, Float) -> Void)?
+    public var onError: ((String) -> Void)?
+
+    public private(set) var isRunning: Bool = false
+    public var isMuted: Bool = false {
+        didSet {
+            if oldValue != isMuted {
+                speechGate.reset()
+                micLog("isMuted \(oldValue) -> \(isMuted)")
+            }
+        }
+    }
+    public var echoCancellation: Bool = true
+    public private(set) var voiceProcessingActive: Bool = false
+    public private(set) var isDeliveringZeroSilence: Bool = false
+
+    private let speechGate = NearSpeechGate()
+    public var isPickupOpen: Bool { speechGate.isOpen }
+
+    public func setPickup(_ pickup: MicPickup) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard pickup != speechGate.pickup else { return }
+        speechGate.reset(to: pickup)
+        if voiceProcessingActive && isRunning {
+            engine.inputNode.isVoiceProcessingAGCEnabled = pickup == .standard
+        }
+    }
+
+    private var engine = AVAudioEngine()
+    private let targetFormat: AVAudioFormat
+    private var converter: AVAudioConverter?
+    private var monoSourceFormat: AVAudioFormat?
+    private var activeInputFormat: AVAudioFormat?
+    private var isRequestingPermission: Bool = false
+    private var consecutiveZeroBuffers: Int = 0
+    private var aecDisabledByFallback: Bool = false
+    private var configChangeObserver: NSObjectProtocol?
+    private var lastEngineStartAt: TimeInterval = 0
+    private var recentRouteChangeTimestamps: [TimeInterval] = []
+    private var restartGeneration: UInt64 = 0
+    private var isRestartScheduled: Bool = false
+    private let defaultInputDeviceAvailable: () -> Bool
+    private let lock = NSLock()
+    private var diagBufferCount: Int = 0
+
+    /// Append-only diagnostic trace for microphone startup / silence troubleshooting.
+    private func micLog(_ message: String) {
+        let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs/Skydive-Agent", isDirectory: true)
+        let url = dir.appendingPathComponent("mic.log")
+        let line = String(format: "%.3f %@\n", ProcessInfo.processInfo.systemUptime, message)
+        guard let data = line.data(using: .utf8) else { return }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: url.path) {
+                let fh = try FileHandle(forWritingTo: url)
+                defer { try? fh.close() }
+                try fh.seekToEnd()
+                try fh.write(contentsOf: data)
+            } else {
+                try data.write(to: url)
+            }
+        } catch {
+            NSLog("DragonDive micLog failed: %@", error.localizedDescription)
+        }
+    }
+
+    public var isRestarting: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRestartScheduled
+    }
+
+    /// Query CoreAudio for a valid system default audio input device with at least one input channel.
+    /// Prevents uncatchable ObjC NSExceptions in `AVAudioIONode.setVoiceProcessingEnabled(true)`
+    /// (`AUInterfaceBaseV3: _auv3 != nil`) on Macs without a default microphone (e.g. Mac mini, Issue #27).
+    public static func systemHasDefaultAudioInputDevice() -> Bool {
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &addr,
+            0,
+            nil,
+            &dataSize,
+            &deviceID
+        )
+        guard status == noErr, deviceID != kAudioObjectUnknown else {
+            return false
+        }
+
+        // Also confirm the default input device exposes at least one input channel.
+        var streamAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreamConfiguration,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var streamSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &streamAddr, 0, nil, &streamSize) == noErr,
+              streamSize > 0 else {
+            return false
+        }
+        let rawBuf = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(streamSize),
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { rawBuf.deallocate() }
+        guard AudioObjectGetPropertyData(deviceID, &streamAddr, 0, nil, &streamSize, rawBuf) == noErr else {
+            return false
+        }
+        let bufferList = UnsafeMutableAudioBufferListPointer(rawBuf.assumingMemoryBound(to: AudioBufferList.self))
+        let totalInputChannels = bufferList.reduce(0) { $0 + Int($1.mNumberChannels) }
+        return totalInputChannels > 0
+    }
+
+    public init(defaultInputDeviceAvailable: @escaping () -> Bool = MicCaptureEngine.systemHasDefaultAudioInputDevice) {
+        self.defaultInputDeviceAvailable = defaultInputDeviceAvailable
+        self.targetFormat = AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: 24_000,
+            channels: 1,
+            interleaved: true
+        )!
+    }
+
+    deinit {
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    public func start() {
+        lock.lock()
+        if isRunning {
+            lock.unlock()
+            return
+        }
+
+        let hasDevice = defaultInputDeviceAvailable()
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        micLog("start() device=\(hasDevice) auth=\(status.rawValue) isMuted=\(isMuted) echoCancellation=\(echoCancellation) aecDisabled=\(aecDisabledByFallback)")
+        guard hasDevice else {
+            isRunning = false
+            lock.unlock()
+            NSLog("DragonDive: No default audio input device available; skipping microphone capture")
+            onError?("No default microphone input device found — voice input disabled (check System Settings → Sound → Input)")
+            return
+        }
+
+        switch status {
+        case .denied, .restricted:
+            lock.unlock()
+            onError?("Microphone permission denied — enable DragonDive in System Settings → Privacy & Security → Microphone")
+            return
+        case .notDetermined:
+            if isRequestingPermission {
+                lock.unlock()
+                return
+            }
+            isRequestingPermission = true
+            lock.unlock()
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                guard let self else { return }
+                self.lock.lock()
+                self.isRequestingPermission = false
+                self.lock.unlock()
+                if granted {
+                    DispatchQueue.main.async { self.start() }
+                } else {
+                    self.onError?("Microphone permission denied — enable DragonDive in System Settings → Privacy & Security → Microphone")
+                }
+            }
+            return
+        case .authorized:
+            break
+        @unknown default:
+            break
+        }
+
+        let started = startEngineLocked(useAEC: echoCancellation && !aecDisabledByFallback)
+        if !started && echoCancellation && !aecDisabledByFallback {
+            micLog("start() AEC engine failed, retrying raw mic")
+            NSLog("DragonDive: Retrying microphone capture without VoiceProcessingIO")
+            aecDisabledByFallback = true
+            _ = startEngineLocked(useAEC: false)
+        }
+        let ok = isRunning
+        micLog("start() result isRunning=\(ok) voiceProcessing=\(voiceProcessingActive)")
+        lock.unlock()
+        if !ok {
+            onError?("Microphone engine failed to start — check System Settings → Sound → Input")
+        }
+    }
+
+    private func startEngineLocked(useAEC: Bool) -> Bool {
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            configChangeObserver = nil
+        }
+        isRestartScheduled = false
+        guard defaultInputDeviceAvailable() else {
+            if engine.isRunning {
+                engine.stop()
+            }
+            isRunning = false
+            return false
+        }
+
+        let inputNode = engine.inputNode
+        inputNode.removeTap(onBus: 0)
+        if engine.isRunning {
+            engine.stop()
+        }
+        // Disable VoiceProcessingIO before reset when switching to raw mic, and REUSE `self.engine`
+        // rather than reallocating a new AVAudioEngine — deallocating a VoiceProcessingIO AVAudioEngine
+        // on macOS with USB/virtual audio devices can throw an uncatchable ObjC NSException in
+        // AUGraphNodeIOV3::DeallocateInputBlock() (Issue #21).
+        if !useAEC && voiceProcessingActive {
+            do {
+                try inputNode.setVoiceProcessingEnabled(false)
+            } catch {
+                NSLog("DragonDive: Warning disabling VoiceProcessingIO (%@)", error.localizedDescription)
+            }
+        }
+        engine.reset()
+
+        self.converter = nil
+        self.monoSourceFormat = nil
+        self.activeInputFormat = nil
+        self.voiceProcessingActive = false
+        speechGate.reset()
+        self.consecutiveZeroBuffers = 0
+        self.diagBufferCount = 0
+        self.isDeliveringZeroSilence = false
+
+        // Guard against missing/disconnected input device before invoking VoiceProcessingIO or installTap,
+        // both of which can raise an uncatchable ObjC NSException when hardware format is 0 Hz / 0 ch (Issue #27).
+        let rawInputFmt = inputNode.inputFormat(forBus: 0)
+        micLog("startEngineLocked(useAEC=\(useAEC)) rawFmt=\(rawInputFmt.sampleRate)Hz/\(rawInputFmt.channelCount)ch")
+        guard rawInputFmt.sampleRate > 0 && rawInputFmt.channelCount > 0 else {
+            micLog("startEngineLocked: invalid raw hardware format")
+            NSLog("DragonDive: Input node has invalid hardware format (%.0f Hz, %d ch); skipping engine start",
+                  rawInputFmt.sampleRate, rawInputFmt.channelCount)
+            isRunning = false
+            return false
+        }
+
+        if useAEC {
+            do {
+                try inputNode.setVoiceProcessingEnabled(true)
+                inputNode.isVoiceProcessingBypassed = false
+                // AGC may lift distant voices above the near-speech threshold.
+                inputNode.isVoiceProcessingAGCEnabled = speechGate.pickup == .standard
+#if swift(>=5.9)
+                if #available(macOS 14.0, *) {
+                    inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                        enableAdvancedDucking: false,
+                        duckingLevel: .min
+                    )
+                }
+#endif
+                // Swift < 5.9 / macOS 13 lacks the macOS 14-only ducking configuration API;
+                // AEC voice processing itself stays enabled.
+                voiceProcessingActive = true
+            } catch {
+                voiceProcessingActive = false
+                NSLog("DragonDive: VoiceProcessing AEC unavailable (%@); using raw mic", error.localizedDescription)
+            }
+        }
+
+        let hwFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
+            NSLog("DragonDive: Input node output format invalid after setup (%.0f Hz, %d ch); skipping tap",
+                  hwFormat.sampleRate, hwFormat.channelCount)
+            isRunning = false
+            return false
+        }
+        configureConverter(for: hwFormat)
+
+        let tapBufferFrames = AVAudioFrameCount(max(512, Int(hwFormat.sampleRate * 0.04)))
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: tapBufferFrames, format: hwFormat) { [weak self] buffer, _ in
+            self?.processInputBuffer(buffer)
+        }
+
+        do {
+            engine.prepare()
+            try engine.start()
+            isRunning = true
+            micLog("startEngineLocked: engine.start OK hwFmt=\(hwFormat.sampleRate)Hz/\(hwFormat.channelCount)ch tap=\(tapBufferFrames)")
+            lastEngineStartAt = ProcessInfo.processInfo.systemUptime
+            // Some macOS audio routes let VoiceProcessingIO start successfully but never deliver
+            // a single tap buffer (no silent zeros either), so the zero-buffer fallback never fires.
+            // Force the raw-mic fallback when no PCM buffer arrives shortly after start.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                let stalled = self.isRunning && self.voiceProcessingActive &&
+                    !self.aecDisabledByFallback && self.diagBufferCount == 0
+                self.lock.unlock()
+                if stalled {
+                    self.micLog("watchdog: no PCM buffers within 1.5s on VoiceProcessingIO, forcing raw mic")
+                    self.fallbackToRawMic()
+                }
+            }
+            configChangeObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleAudioRouteChange()
+            }
+            return true
+        } catch {
+            micLog("startEngineLocked: engine.start FAILED \(error.localizedDescription)")
+            inputNode.removeTap(onBus: 0)
+            engine.stop()
+            isRunning = false
+            return false
+        }
+    }
+
+    private func handleAudioRouteChange() {
+        lock.lock()
+        guard isRunning else {
+            lock.unlock()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        // Ignore immediate self-triggered configuration-change notifications fired right as the engine starts
+        if (now - lastEngineStartAt) < 0.75 {
+            lock.unlock()
+            return
+        }
+        recentRouteChangeTimestamps = recentRouteChangeTimestamps.filter { (now - $0) <= 8.0 }
+        recentRouteChangeTimestamps.append(now)
+
+        if voiceProcessingActive && !aecDisabledByFallback && recentRouteChangeTimestamps.count >= 2 {
+            NSLog("DragonDive: Repeated audio configuration changes with VoiceProcessingIO; falling back to raw microphone")
+            aecDisabledByFallback = true
+            recentRouteChangeTimestamps.removeAll()
+        }
+
+        let delay: TimeInterval = recentRouteChangeTimestamps.count >= 4 ? 2.0 : 0.40
+        restartGeneration &+= 1
+        let gen = restartGeneration
+        isRestartScheduled = true
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            configChangeObserver = nil
+        }
+        engine.inputNode.removeTap(onBus: 0)
+        if engine.isRunning {
+            engine.stop()
+        }
+        isRunning = false
+        lock.unlock()
+
+        NSLog("DragonDive: Audio hardware configuration changed; restarting microphone stream in %.2fs", delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldProceed = self.isRestartScheduled && (self.restartGeneration == gen)
+            self.isRestartScheduled = false
+            self.lock.unlock()
+            if shouldProceed {
+                self.start()
+            }
+        }
+    }
+
+    private func fallbackToRawMic() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.isRunning, self.voiceProcessingActive, !self.aecDisabledByFallback else {
+                self.lock.unlock()
+                return
+            }
+            NSLog("DragonDive: VoiceProcessingIO delivered silent zeros; switching automatically to raw microphone")
+            self.aecDisabledByFallback = true
+            self.isRunning = false
+            _ = self.startEngineLocked(useAEC: false)
+            self.lock.unlock()
+        }
+    }
+
+    public func stop() {
+        lock.lock()
+        defer { lock.unlock() }
+        speechGate.reset()
+        restartGeneration &+= 1
+        isRestartScheduled = false
+        if let obs = configChangeObserver {
+            NotificationCenter.default.removeObserver(obs)
+            configChangeObserver = nil
+        }
+        guard isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        isRunning = false
+    }
+
+    private func configureConverter(for input: AVAudioFormat) {
+        // Apple Silicon VoiceProcessingIO and multi-channel audio interfaces expose >1 deinterleaved
+        // Float32 channels without a channel layout; extract the active mono channel first.
+        if input.channelCount > 1,
+           input.commonFormat == .pcmFormatFloat32,
+           !input.isInterleaved,
+           let mono = AVAudioFormat(standardFormatWithSampleRate: input.sampleRate, channels: 1),
+           let conv = AVAudioConverter(from: mono, to: targetFormat) {
+            activeInputFormat = input
+            monoSourceFormat = mono
+            converter = conv
+            return
+        }
+        if let conv = AVAudioConverter(from: input, to: targetFormat) {
+            if input.channelCount > 1 {
+                conv.channelMap = [0]
+            }
+            activeInputFormat = input
+            monoSourceFormat = nil
+            converter = conv
+        }
+    }
+
+    private func processInputBuffer(_ inputBuffer: AVAudioPCMBuffer) {
+        diagBufferCount += 1
+        if isMuted {
+            if diagBufferCount % 25 == 1 {
+                micLog("processInputBuffer: MUTED (buffers=\(diagBufferCount))")
+            }
+            onPCMChunk?(Data(), 0)
+            return
+        }
+        if converter == nil || activeInputFormat != inputBuffer.format {
+            configureConverter(for: inputBuffer.format)
+        }
+        guard let converter else { return }
+
+        var source = inputBuffer
+        if let monoFmt = monoSourceFormat,
+           let src = inputBuffer.floatChannelData,
+           inputBuffer.frameLength > 0,
+           let monoBuf = AVAudioPCMBuffer(pcmFormat: monoFmt, frameCapacity: inputBuffer.frameLength),
+           let dst = monoBuf.floatChannelData {
+            monoBuf.frameLength = inputBuffer.frameLength
+            let chCount = Int(inputBuffer.format.channelCount)
+            let frameLen = Int(inputBuffer.frameLength)
+            // Stay on the primary voice channel when filtering. Quiet periods
+            // should not switch us to a louder auxiliary channel.
+            var bestCh = 0
+            var bestPeak: Float = 0
+            let probeCount = min(frameLen, 128)
+            let scanAll = !voiceProcessingActive || speechGate.pickup == .standard
+            for c in 0..<(scanAll ? max(1, chCount) : 1) {
+                var peak: Float = 0
+                for i in 0..<probeCount {
+                    let v = abs(src[c][i])
+                    if v > peak { peak = v }
+                }
+                if peak > bestPeak {
+                    bestPeak = peak
+                    bestCh = c
+                    if c == 0 && peak > 1e-5 { break }
+                }
+            }
+            memcpy(dst[0], src[bestCh], frameLen * MemoryLayout<Float>.size)
+            source = monoBuf
+        }
+
+        let ratio = targetFormat.sampleRate / max(1.0, source.format.sampleRate)
+        let capacity = AVAudioFrameCount(max(256, Int(ceil(Double(source.frameLength) * ratio)) + 64))
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else { return }
+
+        var supplied = false
+        var convError: NSError?
+        let status = converter.convert(to: outBuffer, error: &convError) { _, outStatus in
+            if supplied {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            supplied = true
+            outStatus.pointee = .haveData
+            return source
+        }
+
+        guard status != .error, convError == nil, outBuffer.frameLength > 0,
+              let channelPtr = outBuffer.int16ChannelData?[0] else {
+            return
+        }
+
+        let sampleCount = Int(outBuffer.frameLength)
+        let byteCount = sampleCount * MemoryLayout<Int16>.size
+
+        var sumSq: Double = 0
+        for i in 0..<sampleCount {
+            let s = Double(channelPtr[i]) / 32768.0
+            sumSq += s * s
+        }
+        if sumSq == 0 {
+            consecutiveZeroBuffers += 1
+            // Silence after valid audio can be intentional with Voice Isolation.
+            let startupSilence = consecutiveZeroBuffers == diagBufferCount
+            if voiceProcessingActive && !aecDisabledByFallback && consecutiveZeroBuffers == 35
+                && (startupSilence || speechGate.pickup == .standard) {
+                // Virtual audio drivers (ToDesk/Sunlogin/Tencent Meeting/HDMI) can zero out VoiceProcessingIO;
+                // automatically switch to raw mic capture instead of staying silent!
+                fallbackToRawMic()
+                return
+            }
+            if consecutiveZeroBuffers == 75 {
+                isDeliveringZeroSilence = true
+                NSLog("DragonDive: Microphone input delivered 75 consecutive silent buffers (check System Settings -> Sound -> Input)")
+            }
+        } else {
+            consecutiveZeroBuffers = 0
+            if isDeliveringZeroSilence {
+                isDeliveringZeroSilence = false
+            }
+        }
+        let rms = sqrt(sumSq / Double(max(1, sampleCount)))
+        if diagBufferCount % 25 == 1 {
+            micLog(String(format: "processInputBuffer: buffers=%d rms=%.6f zeros=%d aec=%@",
+                          diagBufferCount, rms, consecutiveZeroBuffers, voiceProcessingActive ? "on" : "off"))
+        }
+        // Boost gently into visual 0...1 range
+        let visualLevel = Float(min(1.0, rms * 6.5))
+
+        // Diagnose hardware silence and meter the original signal above.
+        // Filter the converted mono buffer before any audio leaves the app.
+        speechGate.filter(UnsafeMutableBufferPointer(start: channelPtr, count: sampleCount))
+        guard !isMuted else { return }
+        onPCMChunk?(Data(bytes: channelPtr, count: byteCount), visualLevel)
+    }
+}

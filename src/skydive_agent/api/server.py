@@ -130,7 +130,8 @@ class SessionManager:
                 {
                     "session_id": sid,
                     "kind": "app",
-                    "state": sess.runtime._state,
+                    "state": "running" if sess.cursor_tasks.jobs else sess.runtime._state,
+                    "active_cursor_tasks": len(sess.cursor_tasks.jobs),
                     "tasks_processed": sess.runtime._tasks_processed,
                     "context": sess.runtime.memory.stats(),
                 }

@@ -7,22 +7,22 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"miniskydive/linuxlauncher"
+	"dragondive/linuxlauncher"
 )
 
 func notifyError(msg string) {
-	fmt.Fprintln(os.Stderr, "[MiniSkydive ERROR]", msg)
+	fmt.Fprintln(os.Stderr, "[DragonDive ERROR]", msg)
 	if zenity, err := exec.LookPath("zenity"); err == nil {
-		_ = exec.Command(zenity, "--error", "--title=MiniSkydive", "--width=480", "--text="+msg).Run()
+		_ = exec.Command(zenity, "--error", "--title=DragonDive", "--width=480", "--text="+msg).Run()
 		return
 	}
 	if notify, err := exec.LookPath("notify-send"); err == nil {
-		_ = exec.Command(notify, "-u", "critical", "MiniSkydive Startup Failed", msg).Run()
+		_ = exec.Command(notify, "-u", "critical", "DragonDive Startup Failed", msg).Run()
 	}
 }
 
 func main() {
-	phone := flag.Bool("phone", false, "Launch MiniSkydive in Android Phone (ADB) control mode")
+	phone := flag.Bool("phone", false, "Launch DragonDive in Android Phone (ADB) control mode")
 	port := flag.Int("port", linuxlauncher.DefaultPort, "Local brain HTTP/WebSocket port")
 	flag.Parse()
 

@@ -31,7 +31,7 @@
         </activity>
 
         <service
-            android:name=".service.MiniSkydiveAccessibilityService"
+            android:name=".service.DragonDiveAccessibilityService"
             android:exported="true"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

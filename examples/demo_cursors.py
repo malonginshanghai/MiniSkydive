@@ -1,4 +1,4 @@
-"""A reproducible, offline MiniSkydive demonstration. No GUI actions or model calls."""
+"""A reproducible, offline DragonDive demonstration. No GUI actions or model calls."""
 from __future__ import annotations
 
 import argparse

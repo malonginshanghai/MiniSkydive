@@ -43,6 +43,14 @@ class StreamingVAD(Protocol):
     def flush(self) -> list[VADEvent]: ...
 
 
+def _keep_onset(buffer: bytearray, chunk: bytes, cfg: VADConfig) -> None:
+    """Keep a bounded PCM lead-in without counting it toward voiced time."""
+    size = int(cfg.sample_rate * min(500, max(0, cfg.pre_roll_ms)) / 1000) * 2
+    buffer.extend(chunk)
+    if len(buffer) > size:
+        del buffer[:len(buffer) - size]
+
+
 class EnergyVAD:
     backend_name = "energy"
 
@@ -90,7 +98,7 @@ class EnergyVAD:
                     events.append(VADEvent("speech_start", initial, len(initial) / self._bytes_per_ms))
             else:
                 self._voiced_ms = 0.0
-                self._pre_roll.clear()
+                _keep_onset(self._pre_roll, chunk, self.cfg)
             return events
 
         self._utterance.extend(chunk)
@@ -262,7 +270,7 @@ class SileroVAD:
                         events.append(VADEvent("speech_start", initial, len(initial) / self._bytes_per_ms, prob))
                 else:
                     self._voiced_ms = 0.0
-                    self._pre_roll.clear()
+                    _keep_onset(self._pre_roll, win, self.cfg)
                 continue
             self._utterance.extend(win)
             total_ms = len(self._utterance) / self._bytes_per_ms

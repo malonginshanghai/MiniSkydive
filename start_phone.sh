@@ -23,5 +23,5 @@ if ! curl -sS --max-time 2 "http://127.0.0.1:${PORT_BRAIN}/health" >/dev/null 2>
   sleep 1.5
 fi
 
-echo "==> Opening MiniSkydive Phone Live Console: http://127.0.0.1:${PORT_BRAIN}/console"
+echo "==> Opening DragonDive Phone Live Console: http://127.0.0.1:${PORT_BRAIN}/console"
 open "http://127.0.0.1:${PORT_BRAIN}/console" 2>/dev/null || true

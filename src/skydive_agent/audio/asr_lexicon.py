@@ -125,7 +125,7 @@ def default_lexicon_path() -> Path:
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA")
         root = Path(base) if base else (Path.home() / "AppData" / "Local")
-        return root / "MiniSkydive" / "asr_lexicon.json"
+        return root / "DragonDive" / "asr_lexicon.json"
     return Path.home() / ".config" / "skydive-agent" / "asr_lexicon.json"
 
 
