@@ -40,6 +40,10 @@ from ..llm.client import DualModeLLM, UnifiedDualModeLLM
 from ..types import ActionCommand, ActionResult, EngineEvent, ReflectionDecision, ScreenFrame, format_ts
 from .intent import answer_only, is_stop_request
 from .local_launch import launch, launch_target
+from .instruction import field_edit, organize, replace_field
+from .desktop_plan import Checklist, Recovery, bind_hit, icon_hint, target_center
+from .native_tasks import NativeTask, run_native
+from ..context.strategy_store import StrategyStore
 from .tile_player import TilePlayer, tile_hint, tile_limit, tile_voice
 from .prompts import build_system_prompt
 from .desktop_observation import appeared, planner_evidence, resolve_activation, visible
@@ -111,6 +115,7 @@ class SkyDiveRuntime:
         self._fresh_frame_provider = fresh_frame_provider
         self.native_front_check = False
         self.native_observation = False
+        self.native_fields = False
         # Local algorithmic acceleration: persistent workflow replay cache (zero-LLM repeats).
         self._workflow_cache: WorkflowCache | None = None
         if self.cfg.agent.workflow_cache_enabled and not self.cfg.agent.verify_each_action:
@@ -150,6 +155,10 @@ class SkyDiveRuntime:
         self._state: str = "idle"
         self._cancel_event = asyncio.Event()
         self._stop_reason = ""
+        self.native_drive = False
+        self.user_paused = False
+        self._revision = 0
+        self._steerable = False
         self._resume_event = asyncio.Event()
         self._resume_event.set()  # set = running; cleared = soft-paused while user is speaking
         self._last_reflection: ReflectionDecision | None = None
@@ -532,6 +541,7 @@ class SkyDiveRuntime:
         *,
         fresh_after: float,
         inspect_text: bool = False,
+        inspect_center=None,
     ) -> tuple[ScreenFrame | None, bool]:
         """Obtain a post-action confirmation frame that is guaranteed to postdate `fresh_after`.
 
@@ -544,7 +554,10 @@ class SkyDiveRuntime:
         if self._fresh_frame_provider is not None:
             try:
                 if self.native_observation:
-                    cand = self._fresh_frame_provider(self._frame_seq + 1, inspect_text=inspect_text)
+                    kwargs = {"inspect_text": inspect_text}
+                    if inspect_center and "inspect_center" in inspect.signature(self._fresh_frame_provider).parameters:
+                        kwargs["inspect_center"] = inspect_center
+                    cand = self._fresh_frame_provider(self._frame_seq + 1, **kwargs)
                 else:
                     cand = self._fresh_frame_provider(self._frame_seq + 1)
                 if inspect.isawaitable(cand):
@@ -628,9 +641,21 @@ class SkyDiveRuntime:
                     triggered.append({"text": asr_ev.text, **info})
         return triggered
 
+    def hold(self, paused: bool) -> None:
+        self.user_paused = paused
+        self.set_soft_pause(paused)
+
+    def steer(self, change: str) -> bool:
+        if not self._steerable or not self._current_goal or self._state != "running":
+            return False
+        self._current_goal += "\n用户修正（优先，保留已完成部分，不重复执行）：" + change
+        self._revision += 1
+        self.hold(False)
+        return True
+
     def set_soft_pause(self, paused: bool) -> None:
         """Pause/resume action dispatch immediately when user starts speaking (barge-in) without losing KV cache."""
-        if paused:
+        if paused or self.user_paused:
             self._resume_event.clear()
         else:
             self._resume_event.set()
@@ -643,6 +668,7 @@ class SkyDiveRuntime:
             task.cancel()
 
     async def stop_current(self, reason: str = "user_stop") -> None:
+        self.user_paused = self._steerable = False
         self._stop_reason = reason
         self._cancel_event.set()
         self._resume_event.set()  # unblock any paused worker so cancellation finishes immediately
@@ -691,6 +717,7 @@ class SkyDiveRuntime:
             await self.stop_current(reason="superseded_by_new_input")
 
         self._cancel_event.clear()
+        self.user_paused = self._steerable = False
         self._resume_event.set()
         self._drop_queued_partial()
         self._early_instant_history.clear()
@@ -709,6 +736,9 @@ class SkyDiveRuntime:
         limit = tile_limit(goal) if self._resolved_target() == "macos" else 0
         if limit or (self._resolved_target() == "macos" and tile_hint(goal)):
             work = TilePlayer(self).run(goal, source, limit)
+        elif (self.native_drive and self.native_front_check and self._resolved_target() == "macos"
+              and not self.cfg.agent.dry_run and (native_task := NativeTask.parse(goal))):
+            work = run_native(self, goal, source, native_task)
         elif (self.native_front_check and self._resolved_target() == "macos" and not self.cfg.agent.dry_run
               and self._fresh_frame_provider and (app := launch_target(goal))):
             work = launch(self, goal, source, app)
@@ -735,6 +765,9 @@ class SkyDiveRuntime:
         text = partial_text.strip()
         if not self.cfg.agent.early_action_on_partial or not text:
             return {"status": "skipped", "reason": "disabled_or_empty"}
+
+        if self.native_drive:
+            return {"status": "skipped", "reason": "awaiting_complete_instruction"}
 
         # Wait for the complete request (including count and negation).
         # Never speculate a desktop action on a partial game instruction.
@@ -1154,6 +1187,22 @@ class SkyDiveRuntime:
             fast_output = ("Use the newest screen. Emit one desktop action only, or say and done after verification. "
                            "For an overlay you may stream drawing commands. No prose.")
             phases = ordered_steps(goal)
+        native = verify_steps and self.native_observation and self.native_front_check and not (
+            proactive_watch or self.cfg.agent.dry_run or instant_clear)
+        checklist = Checklist.build(goal, native)
+        revision = self._revision
+        guidance = ""
+        if not (early_partial or proactive_watch or instant_clear or self.cfg.agent.dry_run):
+            guidance = await organize(self, goal)
+        edit = (field_edit(goal, source, guidance) if native and self.native_drive and self.native_fields
+                and self._fresh_frame_provider else None)
+        self._steerable = bool(native and not edit)
+        if edit:
+            return await replace_field(self, goal, edit)
+        strategies = StrategyStore(self.history.runs_root)
+        preferred = ""
+        if native:
+            await self._emit("task.objective", objective=checklist.description(), stage="定位当前窗口和控件")
         initial_fresh = True
         # Capture/prepare initial screenshot for this turn
         if instant_clear:
@@ -1229,7 +1278,7 @@ class SkyDiveRuntime:
         post_frame: ScreenFrame | None = None
         task_start_frame: ScreenFrame | None = initial_frame
         task_gui_actions: list[dict[str, Any]] = []
-        cacheable_run = not self.cfg.agent.dry_run
+        cacheable_run = not self.cfg.agent.dry_run and not verify_steps
         last_gui_fresh = True
         any_gui_executed_in_task = False
         any_overlay_executed_in_task = False
@@ -1242,7 +1291,14 @@ class SkyDiveRuntime:
         recent_signatures: list[str] = []
         no_change_command = None
         rejected_targets: list[ActionCommand] = []
-        recovery_budget = 2
+        recovery = Recovery()
+        previous_controls = None
+        if native and initial_frame and initial_fresh:
+            preferred = await asyncio.to_thread(strategies.update, initial_frame.front_app)
+            if preferred in ("inspect", "ocr") and not any(r.source == "ocr" for r in initial_frame.regions):
+                richer, ok = await self._capture_post_action_frame("inspect", fresh_after=time.time(), inspect_text=True)
+                if ok and richer and same_context(initial_frame, richer):
+                    initial_frame = richer
         unconfirmed_effect = False
         pending_ui: dict[str, ScreenFrame] = {}
         input_retries = 0
@@ -1258,6 +1314,23 @@ class SkyDiveRuntime:
         final_status = "max_steps"
         acted_any = (not proactive_watch) and (not early_partial)
 
+        preview = None
+
+        async def prepare_post(step_num, finished, need_text):
+            # Overlap local settling and capture with the tail of the token stream.
+            # Only a pull after the command acknowledgement can certify the effect.
+            settle = self.cfg.agent.post_action_settle_ms / 1000
+            if settle and (not self._live_stream_frames or self._live_stream_frames[-1].ts < finished):
+                self._live_stream_event.clear()
+                try:
+                    await asyncio.wait_for(self._live_stream_event.wait(), settle)
+                except TimeoutError:
+                    pass
+            if self._cancel_event.is_set() or revision != self._revision:
+                return None, False
+            return await self._capture_post_action_frame(f"after_step_{step_num}", fresh_after=time.time(),
+                                                         inspect_text=need_text)
+
         def _detect_cycle(sigs: list[str]) -> int:
             """Return cycle length (1, 2, or 3) if recent actions are repeating/oscillating, else 0."""
             for k in (1, 2, 3):
@@ -1270,6 +1343,33 @@ class SkyDiveRuntime:
                 if self._cancel_event.is_set():
                     final_status = "stopped"
                     break
+                await self._resume_event.wait()
+                if revision != self._revision:
+                    revision = self._revision
+                    goal = self._current_goal
+                    guidance = await organize(self, goal)
+                    checklist = Checklist.build(goal)
+                    phases = []
+                    pending_ui.clear()
+                    recovery = Recovery()
+                    recovery_context = None
+                    active_plan = ""
+                    from_reflect = False
+                    post_think_frames.clear()
+                    self._live_stream_frames.clear()
+                    pending_fast_frame, initial_fresh = await self._capture_post_action_frame(
+                        "revision", fresh_after=time.time(), inspect_text=True)
+                    if not initial_fresh or not pending_fast_frame:
+                        final_status = "paused"
+                        break
+                    pending_fast_summary = "Updated goal: " + goal + ". Use the fresh screen. Do not repeat prior edits."
+                    initial_frame = pending_fast_frame
+                    await self._emit("task.objective", objective=checklist.description(), stage="已更新要求，重新规划")
+                if preview:
+                    if not preview.done():
+                        preview.cancel()
+                    await asyncio.gather(preview, return_exceptions=True)
+                    preview = None
                 step += 1
                 burst_steps += 1
                 t_step_start = time.perf_counter()
@@ -1374,7 +1474,8 @@ class SkyDiveRuntime:
                     motion_note = ""
                     if len(live_frames) >= 2:
                         had_live_motion = True
-                        attach_frame, attach_extra_frames = self._sample_motion_frames(live_frames, max_frames=5)
+                        attach_frame, attach_extra_frames = self._sample_motion_frames(
+                            live_frames, max_frames=2 if native else 5)
                         shown_frames = ([attach_frame] if attach_frame else []) + attach_extra_frames
                         seq_desc = " -> ".join(f"seq={f.seq}@{f.ts_str}" for f in shown_frames)
                         motion_note = (
@@ -1460,6 +1561,9 @@ class SkyDiveRuntime:
                         "READ ONLY. Answer from the current screen and history using only say and done. "
                         "Do not resume previous tasks. State uncertainty if the result cannot be verified."
                     )
+                if guidance:
+                    fast_user_text += "\nAI 提取的核对要点（以用户原话、限制和原值为准，不能据此增加操作）：" + guidance
+                    guidance = ""
                 if phases and step == 1:
                     fast_user_text += "\nOrdered objectives (verify each before advancing): " + " → ".join(phases)
                 if verify_steps and attach_frame is None and not attach_extra_frames and self._latest_frame:
@@ -1470,8 +1574,16 @@ class SkyDiveRuntime:
                         if await asyncio.to_thread(appeared, original, latest_attached, label):
                             del pending_ui[label]
                 if verify_steps and latest_attached and not read_only:
-                    fast_user_text += planner_evidence(latest_attached, self.cfg.agent.coord_space,
-                                                       compact=step > 1)
+                    control_key = (latest_attached.front_window, latest_attached.regions)
+                    if native and previous_controls == control_key and latest_attached.regions and not recovery.attempts:
+                        fast_user_text += "\nControls unchanged from preceding frame."
+                    else:
+                        fast_user_text += planner_evidence(latest_attached, self.cfg.agent.coord_space, compact=step > 1)
+                    previous_controls = control_key
+                    if native and checklist.current and (len(checklist.items) > 1 or checklist.current.kind != "review"):
+                        fast_user_text += "\nCurrent objective only: " + checklist.description()
+                        if preferred in ("inspect", "control"):
+                            fast_user_text += " Prefer activate over approximate coordinates."
                     if step == 1 and latest_attached.front_app and latest_attached.regions:
                         fast_user_text += self.history.verified_control_hints(latest_attached, goal)
                 if pending_ui:
@@ -1511,6 +1623,18 @@ class SkyDiveRuntime:
                         self.history.log_eviction(st["evicted_turns"], st["kept_turns"], st["estimated_tokens"])
                     action_messages = self.memory.messages()
 
+                local_cmd = None
+                if native and raw_before and initial_fresh and not pending_ui and not unconfirmed_effect and not recovery.attempts:
+                    if checklist.satisfied(raw_before):
+                        checklist.index += 1
+                        await self._emit("task.objective", objective=checklist.description(), stage="已核实目标状态")
+                        if not checklist.current:
+                            final_status = "completed"
+                            break
+                        pending_fast_frame = raw_before
+                        pending_fast_summary = "Previous objective already satisfied. Continue."
+                        continue
+                    local_cmd = checklist.propose(raw_before, self.cfg.agent.coord_space)
                 parser = LineActionParser()
                 raw_chunks: list[str] = []
                 step_results: list[ActionResult] = []
@@ -1536,11 +1660,12 @@ class SkyDiveRuntime:
                         await self._emit("action.result", step=step, **res_i.to_dict())
 
                 deferred = False
+                check_started = time.perf_counter()
                 blocked = ""
                 retry_target = None
 
                 async def executor_worker() -> None:
-                    nonlocal deferred, blocked, retry_target
+                    nonlocal deferred, blocked, retry_target, preview, check_started
                     while True:
                         cmd = await cmd_queue.get()
                         if cmd is None:
@@ -1548,10 +1673,12 @@ class SkyDiveRuntime:
                             return
                         # A long utterance must never reopen the dispatch gate on a timer.
                         await self._resume_event.wait()
-                        if deferred or self._cancel_event.is_set() or (step_results and not step_results[-1].ok):
+                        if revision != self._revision or deferred or self._cancel_event.is_set() or (step_results and not step_results[-1].ok):
                             continue
                         if verify_steps:
-                            if pending_ui and cmd.verb == "say":
+                            if (pending_ui or checklist.pending or checklist.missing_action or
+                                    (native and unconfirmed_effect)) and cmd.verb in ("say", "done"):
+                                deferred = True
                                 continue
                             if cmd.verb == "activate":
                                 resolved = resolve_activation(cmd, raw_before, self.cfg.agent.coord_space)
@@ -1559,12 +1686,15 @@ class SkyDiveRuntime:
                                     step_results.append(ActionResult(cmd, ok=False, error="control_not_unique"))
                                     continue
                                 cmd = resolved
+                            if native and raw_before:
+                                bound = bind_hit(cmd, raw_before, self.cfg.agent.coord_space)
+                                if bound is None or not checklist.allowed(bound, raw_before, self.cfg.agent.coord_space):
+                                    step_results.append(ActionResult(cmd, ok=False, error="objective_mismatch"))
+                                    continue
+                                cmd = bound
                             expected_ui = cmd.args.get("expect_ui")
                             if expected_ui and visible(raw_before, expected_ui):
                                 step_results.append(ActionResult(cmd, ok=False, error="expected_ui_already_visible"))
-                                continue
-                            if cmd.verb == "done" and pending_ui:
-                                # The named outcome has not been observed. Do not emit success.
                                 continue
                             # Drop all remaining predictions, including optimistic say/done.
                             # Only executed commands enter history and the next planning turn.
@@ -1634,6 +1764,9 @@ class SkyDiveRuntime:
                             step_results.append(res)
                             continue
                         await self._emit("action.emit", step=step, raw=cmd.raw, verb=cmd.verb, args=cmd.args)
+                        await self._resume_event.wait()
+                        if self._cancel_event.is_set() or revision != self._revision:
+                            continue
                         if parallel_multi and "cursor_id" in cmd.args and cmd.verb.lower() in _PARALLEL_BATCH_VERBS:
                             parallel_tasks.append(
                                 (cmd, asyncio.create_task(self.executor.execute(cmd, action_frame)))
@@ -1677,6 +1810,11 @@ class SkyDiveRuntime:
                             res = await self.executor.execute(cmd, raw_before if verify_steps else action_frame)
                         if verify_steps and res.ok and raw_before and cmd.args.get("expect_ui"):
                             pending_ui[cmd.args["expect_ui"]] = raw_before
+                        if (native and res.ok and not res.simulated and self._fresh_frame_provider
+                                and cmd.verb not in (*_OVERLAY_VERBS, "say", "noop", "escalate", "wait", "done")):
+                            check_started = time.perf_counter()
+                            preview = asyncio.create_task(prepare_post(step, res.finished_at, bool(pending_ui)))
+                            await self._emit("action.deferred", step=step, reason="capture_result")
                         step_results.append(res)
                         await self._emit("action.result", step=step, **res.to_dict())
                         if cmd.verb == "say" and str(cmd.args.get("text", "")).strip():
@@ -1684,7 +1822,10 @@ class SkyDiveRuntime:
 
                 worker = asyncio.create_task(executor_worker())
                 try:
-                    if step == 1 and instant_clear:
+                    if local_cmd:
+                        raw_chunks.append(local_cmd.raw)
+                        cmd_queue.put_nowait(local_cmd)
+                    elif step == 1 and instant_clear:
                         raw_chunks.append(instant_clear.raw)
                         cmd_queue.put_nowait(instant_clear)
                     elif read_only:
@@ -1703,8 +1844,10 @@ class SkyDiveRuntime:
                         for reply in replies:
                             cmd_queue.put_nowait(reply)
                     else:
+                        if native:
+                            await self._emit("action.deferred", step=step, reason="await_model")
                         async for delta in self.llm.stream_fast_action(action_messages):
-                            if self._cancel_event.is_set():
+                            if self._cancel_event.is_set() or revision != self._revision:
                                 break
                             raw_chunks.append(delta)
                             for cmd in parser.feed(delta):
@@ -1766,8 +1909,9 @@ class SkyDiveRuntime:
                     final_status = "stopped"
                     break
 
-                fast_usage = {} if instant_clear and step == 1 else dict(self.llm.last_usage)
-                ttft_ms = 0.0 if instant_clear and step == 1 else self.llm.last_ttft_ms
+                local_turn = local_cmd or (instant_clear and step == 1)
+                fast_usage = {} if local_turn else dict(self.llm.last_usage)
+                ttft_ms = 0.0 if local_turn else self.llm.last_ttft_ms
                 self.memory.record_usage(fast_usage)
                 raw_action_text = "".join(raw_chunks).strip() or "noop"
                 if parser.incomplete_input:
@@ -1780,22 +1924,52 @@ class SkyDiveRuntime:
                     raw_action_text = "\n".join(r.command.raw for r in step_results) + "\n# action failed, remaining commands cancelled"
                 self.history.log_actions(step, raw_action_text, step_results, ttft_ms=ttft_ms)
 
+                await self._resume_event.wait()
+                if revision != self._revision:
+                    self.memory.append_assistant("\n".join(r.command.raw for r in step_results) or "# stale plan discarded", tag="revised")
+                    continue
+                if native and any(r.error in ("input_unconfirmed", "ax_press_unconfirmed", "no acknowledgement")
+                                  for r in step_results):
+                    await self._emit("action.deferred", step=step, reason="uncertain_delivery")
+                    await self._capture_post_action_frame("uncertain_delivery", fresh_after=time.time(), inspect_text=True)
+                    msg = "操作可能已送达，但未能核实结果。已暂停，避免重复输入或点击。"
+                    await self.executor.execute(ActionCommand("say", {"text": msg}, f'say "{msg}"'), None)
+                    final_status = "paused"
+                    break
                 # An explicit refusal before dispatch is safe to re-plan. A
                 # missing acknowledgement is ambiguous and must never be replayed.
                 refusal = next((r for r in step_results if not r.ok and
                                 (r.error or "").split(":")[0] in {
                                     "target_changed", "target_label_mismatch", "target_outside_screenshot", "target_outside_frame",
                                     "missing_focus_frame", "window_changed", "control_not_unique",
-                                    "expected_ui_already_visible", "desktop_reassigned"}), None)
+                                    "expected_ui_already_visible", "desktop_reassigned", "objective_mismatch"}), None)
                 if refusal and verify_steps and self.native_front_check and raw_before:
                     cacheable_run = False
                     unconfirmed_effect = True
                     reason = refusal.error.split(":")[0]
-                    if recovery_budget and step < self.cfg.agent.max_steps_per_task:
-                        recovery_budget -= 1
+                    if native:
+                        await asyncio.to_thread(strategies.update, raw_before.front_app,
+                                                "control" if refusal.command.args.get("target_label") else "point",
+                                                False, refusal.elapsed_ms)
+                    if step < self.cfg.agent.max_steps_per_task and recovery.allow(raw_before, reason):
                         await self._emit("action.deferred", step=step, reason=reason)
                         fresh, ok = await self._capture_post_action_frame(
-                            "relocate", fresh_after=time.time(), inspect_text=True)
+                            "relocate", fresh_after=time.time(), inspect_text=True,
+                            inspect_center=target_center(refusal.command, raw_before, self.cfg.agent.coord_space)
+                            if recovery.attempts == 1 else None)
+                        if (ok and fresh and checklist.current and checklist.current.checked is not None
+                                and same_context(raw_before, fresh) and checklist.satisfied(fresh)):
+                            # State changed between planning and dispatch. Do not invert it again.
+                            checklist.index += 1
+                            unconfirmed_effect = False
+                            if not checklist.current and not pending_ui:
+                                final_status = "completed"
+                                break
+                            pending_fast_frame = fresh
+                            pending_fast_summary = "Current state already satisfies the checkbox objective."
+                            from_reflect = False
+                            recovery = Recovery()
+                            continue
                         if (ok and fresh and fresh.front_window and
                                 (reason == "desktop_reassigned" or same_context(raw_before, fresh)
                                  or same_window(raw_before, fresh))):
@@ -1817,6 +1991,9 @@ class SkyDiveRuntime:
                             )
                             if not moved:
                                 pending_fast_summary += location_hint(refusal.error, fresh, self.cfg.agent.coord_space)
+                                if reason == "target_changed":
+                                    pending_fast_summary += await asyncio.to_thread(
+                                        icon_hint, raw_before, fresh, refusal.command, self.cfg.agent.coord_space)
                             active_plan = ""
                             burst_steps = 0
                             from_reflect = False
@@ -1864,11 +2041,10 @@ class SkyDiveRuntime:
                         and step < self.cfg.agent.max_steps_per_task
                         and (retry_target or (stalled and not blocked))):
                     cacheable_run = False
-                    if recovery_budget:
-                        recovery_budget -= 1
+                    if recovery.allow(raw_before, "stalled"):
                         await self._emit("action.deferred", step=step, reason="replan")
                         await asyncio.sleep(.15)
-                        fresh, ok = await self._capture_post_action_frame(f"replan_{step}", fresh_after=time.time())
+                        fresh, ok = await self._capture_post_action_frame(f"replan_{step}", fresh_after=time.time(), inspect_text=True)
                         if self._cancel_event.is_set():
                             final_status = "stopped"
                             break
@@ -1895,7 +2071,7 @@ class SkyDiveRuntime:
                         elif not blocked:
                             blocked = "重新截图后未能确认原窗口，已暂停。"
                     elif not blocked:
-                        blocked = "已重新核对两次，仍无法确定下一步，已暂停。"
+                        blocked = "重新截图后仍缺少新的操作依据，已暂停。"
                 if blocked:
                     await self.executor.execute(ActionCommand("say", {"text": blocked}, f'say "{blocked}"'), action_frame)
                     self.memory.append_assistant(blocked, tag="guard_paused")
@@ -1971,9 +2147,10 @@ class SkyDiveRuntime:
                 fast_escalated = any(r.command.verb == "escalate" for r in step_results)
                 if had_gui_action:
                     any_gui_executed_in_task = True
-                if verify_steps and had_gui_action and not is_pure_wait:
+                if verify_steps and had_gui_action and not is_pure_wait and preview is None:
+                    check_started = time.perf_counter()
                     await self._emit("action.deferred", step=step, reason="capture_result")
-                if had_gui_action and not is_pure_wait and self.cfg.agent.post_action_settle_ms > 0 and not self.cfg.agent.dry_run:
+                if preview is None and had_gui_action and not is_pure_wait and self.cfg.agent.post_action_settle_ms > 0 and not self.cfg.agent.dry_run:
                     settle = self.cfg.agent.post_action_settle_ms / 1000.0
                     if self.native_observation:
                         # The live stream may already have seen the UI respond.
@@ -1991,7 +2168,12 @@ class SkyDiveRuntime:
                 post_frame: ScreenFrame | None = recovery_frame
                 post_frame_fresh = True
                 if had_gui_action and not (is_pure_wait and self._live_stream_frames):
-                    if is_pure_wait and not verify_steps:
+                    if preview is not None:
+                        post_frame, post_frame_fresh = await preview
+                        preview = None
+                        if revision != self._revision:
+                            continue
+                    elif is_pure_wait and not verify_steps:
                         post_frame = self._capture_if_enabled(f"after_step_{step}")
                     else:
                         post_frame, post_frame_fresh = await self._capture_post_action_frame(
@@ -2038,7 +2220,9 @@ class SkyDiveRuntime:
                             await self._emit("action.deferred", step=step, reason="effect_verified")
                         evidence = await asyncio.to_thread(compare, raw_before, post_frame, last_cmd,
                                                            self.cfg.agent.coord_space)
-                        if ((not evidence.changed or expected in pending_ui) and self._fresh_frame_provider is not None
+                        known_state = checklist.satisfied(post_frame) or step_results[-1].input_verified
+                        if (((not evidence.changed and not known_state) or expected in pending_ui)
+                                and self._fresh_frame_provider is not None
                                 and not self.cfg.agent.dry_run and last_cmd.verb != "move"):
                             # A menu or app may still be opening. Give it one local
                             # observation instead of spending a turn on a stale state.
@@ -2062,11 +2246,25 @@ class SkyDiveRuntime:
                             self.history.log_verified_control(raw_before.front_app, last_cmd.args["target_label"], expected)
                         progressed = bool(step_results[-1].ok and (confirmed_ui or (evidence.changed and
                                           (not click or evidence.target_changed))))
+                        confirmed_objective = checklist.observe(raw_before, post_frame, step_results[-1], progressed,
+                                                                self.cfg.agent.coord_space)
+                        if confirmed_objective:
+                            await self._emit("task.objective", step=step, objective=checklist.description(), stage="已核实目标状态")
+                        progressed |= confirmed_objective or step_results[-1].input_verified
+                        if native:
+                            method = ("control" if last_cmd.args.get("target_label") else
+                                      "ocr" if click and confirmed_objective else "point" if click else
+                                      "field" if last_cmd.verb == "type" else "keyboard")
+                            check_ms = round((time.perf_counter()-check_started)*1000, 1)
+                            self.history._append_event("desktop_check", step=step, method=method, observed=progressed,
+                                                       objective=confirmed_objective, check_ms=check_ms)
+                            await asyncio.to_thread(strategies.update, raw_before.front_app, method, progressed,
+                                                    check_ms + step_results[-1].elapsed_ms)
                         if self.native_front_check and raw_before.front_window and last_cmd.verb != "move":
                             unconfirmed_effect = not progressed
                         no_change_command = None if progressed else last_cmd
                         if progressed:
-                            recovery_budget = 2
+                            recovery = Recovery()
                             recovery_context = None
                             rejected_targets.clear()
                         if last_cmd.verb in ("click", "double_click", "right_click"):
@@ -2151,6 +2349,13 @@ class SkyDiveRuntime:
                     or (step >= self.cfg.agent.max_steps_per_task)
                 )
 
+                if revision != self._revision:
+                    continue
+                if native and checklist.items and not checklist.current and not pending_ui and not unconfirmed_effect:
+                    all_steps.append(dict(step=step, fast_ttft_ms=ttft_ms, fast_usage=fast_usage,
+                                          actions=[r.to_dict() for r in step_results], reflection=None))
+                    final_status = "completed"
+                    break
                 if recovery_frame is not None and retry_target and self.native_front_check:
                     # The repeated click never ran. Give the fresh frame to the
                     # next single-action turn directly, keeping local exclusions.
@@ -2167,7 +2372,9 @@ class SkyDiveRuntime:
                     # Keep running in the ultra-fast no-CoT closed loop until Fast finishes, loops, or hits burst cap!
                     pending_fast_frame = post_frame
                     summary = "; ".join(
-                        f"{r.command.raw} -> {'OK' if r.ok else f'ERR({r.error})'}" for r in step_results
+                        (f"type {len(r.command.args.get('text', ''))} chars -> OK"
+                         if native and r.ok and r.command.verb == "type" and len(r.command.raw) > 80 else
+                         f"{r.command.raw} -> {'OK' if r.ok else f'ERR({r.error})'}") for r in step_results
                     )
                     if marker_pt is not None:
                         summary += f" (red crosshair marks exact landing point {marker_pt[0]}, {marker_pt[1]})"
@@ -2272,7 +2479,8 @@ class SkyDiveRuntime:
                         )
                     needs_reflect = False
 
-                if read_only or not needs_reflect:
+                if read_only or (not needs_reflect and not checklist.pending and not checklist.missing_action
+                                 and not pending_ui and not unconfirmed_effect):
                     all_steps.append({
                         "step": step,
                         "fast_ttft_ms": round(ttft_ms, 1) if ttft_ms is not None else None,
@@ -2310,6 +2518,8 @@ class SkyDiveRuntime:
                 else:
                     loop_note = ""
 
+                if checklist.pending:
+                    loop_note += " Evaluate ONLY this objective using observed results: " + checklist.description()
                 if pending_ui:
                     loop_note += " Required UI evidence still missing: " + ", ".join(repr(label) for label in pending_ui)
                 if unconfirmed_effect:
@@ -2366,7 +2576,7 @@ class SkyDiveRuntime:
                 try:
                     await self._emit("reflection.started", step=step)
                     report = await self.reflector.evaluate(
-                        goal=goal,
+                        goal=checklist.current.text if checklist.pending else goal,
                         step=step,
                         action_results=burst_action_results,
                         memory=self.memory,
@@ -2443,6 +2653,8 @@ class SkyDiveRuntime:
                             assert bash_cmd is not None
                             cacheable_run = False
                             await self._resume_event.wait()
+                            if revision != self._revision:
+                                break
                             await self._emit("bash.started", step=step, command=bash_cmd)
                             bash_res = await run_safe_bash(
                                 bash_cmd,
@@ -2582,7 +2794,21 @@ class SkyDiveRuntime:
                     "reflection_usage": report.usage,
                 })
 
-                if decision.task_completed and pending_ui:
+                await self._resume_event.wait()
+                if revision != self._revision:
+                    continue
+                if (decision.task_completed and checklist.pending and checklist.current.kind == "review"
+                        and not pending_ui and not unconfirmed_effect and checklist.observed_index == checklist.index):
+                    checklist.index += 1
+                    if checklist.current:
+                        await self._emit("task.objective", step=step, objective=checklist.description(), stage="继续下一项目标")
+                        pending_fast_frame, initial_fresh = await self._capture_post_action_frame(
+                            "next_objective", fresh_after=time.time())
+                        pending_fast_summary = "Previous objective verified. Continue with " + checklist.description()
+                        from_reflect = False
+                        continue
+                if decision.task_completed and (pending_ui or checklist.pending or checklist.missing_action
+                                                or (native and unconfirmed_effect)):
                     msg = "还没有看到预期的界面结果，任务暂未确认完成。"
                     await self.executor.execute(ActionCommand("say", {"text": msg}, f'say "{msg}"'), post_frame)
                     final_status = "paused"
@@ -2633,6 +2859,7 @@ class SkyDiveRuntime:
             if (
                 final_status == "completed"
                 and self._workflow_cache is not None
+                and not verify_steps
                 and cacheable_run
                 and task_gui_actions
                 and task_start_frame is not None
@@ -2661,6 +2888,9 @@ class SkyDiveRuntime:
 
             usage_now = self.memory.usage_totals()
             usage_delta = {k: usage_now[k] - usage_before.get(k, 0) for k in ("calls", "prompt", "cached", "uncached", "completion")}
+            if native:
+                self.history._append_event("desktop_usage", status=final_status, prompt_tokens=usage_delta["prompt"],
+                                           completion_tokens=usage_delta["completion"], calls=usage_delta["calls"])
             if usage_delta["calls"] > 0:
                 hit_pct = (100.0 * usage_delta["cached"] / usage_delta["prompt"]) if usage_delta["prompt"] else 0.0
                 usage_kind = "watch" if proactive_watch else ("partial" if early_partial else "action")
@@ -2699,6 +2929,10 @@ class SkyDiveRuntime:
                 "context": self.memory.stats(),
             }
         finally:
+            self._steerable = False
+            if preview:
+                preview.cancel()
+                await asyncio.gather(preview, return_exceptions=True)
             if acted_any:
                 self.last_action_finished_at = time.monotonic()
             self._state = "idle"

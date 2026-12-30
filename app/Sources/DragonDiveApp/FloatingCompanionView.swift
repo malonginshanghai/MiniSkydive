@@ -717,7 +717,9 @@ struct FloatingCompanionView: View {
                 }
                 HStack(spacing: 6) {
                     Text(task.statusText).foregroundStyle(task.state == "done" ? MSDesign.emerald : Color.secondary)
-                    if let note = task.notes.last {
+                    if task.isActive && !task.objective.isEmpty {
+                        Text(task.objective).lineLimit(2).foregroundStyle(.secondary)
+                    } else if let note = task.notes.last {
                         Text(note).foregroundStyle(.secondary).lineLimit(1).help(note)
                     }
                 }.font(.system(size: 11))

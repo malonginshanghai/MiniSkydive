@@ -49,3 +49,25 @@ def voice_clarification(text: str) -> str:
     if re.fullmatch(r"(?:数据|这些数据|表格)?(?:都|请|要|需要|帮我)*分店(?:显示|展示)", text.strip(_END)):
         return "你是说把数据分到不同列，还是按门店分别显示？请说“分列显示”或“按门店显示”。"
     return ""
+
+
+def active_direction(text: str) -> tuple[str, str]:
+    """Only interpret full, unquoted control utterances during an active task."""
+    s = text.strip(_END)
+    if _DICTATE.match(s):
+        return "", ""
+    if re.fullmatch(r"(?:请|先|你)*(?:暂停|等一下|等一等|稍等|等等)(?:一下|当前任务|执行|操作|吧)*", s):
+        return "hold", ""
+    if re.fullmatch(r"(?:请|你)*(?:恢复|继续)(?:执行|工作|操作|当前任务|吧|刚才的任务)*", s):
+        return "resume", ""
+    if re.fullmatch(r"(?:对|好的?|是的?|没错|可以|确认|就这样|对的|没问题)", s):
+        return "confirm", ""
+    if re.fullmatch(r"(?:现在|目前|你|主任务|任务)*(?:到哪一步了?|进度如何|进度怎么样了?|什么进度|"
+                    r"还要多久|还在工作吗|还在运行吗|还在吗|卡住了吗|在做什么|在干嘛|"
+                    r"(?:做完|完成|做好|处理好|弄好)了(?:吗|没|没有))", s):
+        return "status", ""
+    if re.match(r"^(?:对[，,]把|好的[，,]把|不对[，,]|改为|改成|换成|纠正一下|我说的是|不是.+是|不要.+改成|把.+改成)", s):
+        return "revise", s
+    if add := re.fullmatch(r"(?:再帮我|顺便|追加任务|再加一个任务|完成后再|做完后再|然后再|接着再)[，,：:\s]*(.+)", s):
+        return "append", add[1]
+    return "", ""

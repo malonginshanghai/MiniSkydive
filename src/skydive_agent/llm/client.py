@@ -410,6 +410,19 @@ class UnifiedDualModeLLM:
             usage=usage,
         )
 
+    async def organize_instruction(self, messages: list[dict[str, Any]]) -> tuple[str, dict]:
+        """One bounded, text-only call. Keep action streaming and its counters independent."""
+        payload = self.build_fast_action_payload(messages)
+        payload.pop("stream_options", None)
+        payload.update(stream=False, temperature=0, max_tokens=180, response_format={"type": "json_object"})
+        response = await self._client.post(self._endpoint(), headers=self._headers(), json=payload, timeout=3.0)
+        self._check_deepseek_auth(response)
+        response.raise_for_status()
+        doc = response.json()
+        choice = doc["choices"][0]
+        usage = doc.get("usage") or {}
+        return (choice["message"]["content"] if choice.get("finish_reason") != "length" else "", usage)
+
     async def prefill_cache(self, messages: list[dict[str, Any]]) -> float:
         """Warm-up prefill request (max_tokens=1) to populate GPU KV cache after a window rollover.
 

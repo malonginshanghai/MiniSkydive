@@ -6,6 +6,23 @@ import Testing
 
 @Suite("DragonDiveKit Clean-Room Tests")
 struct DragonDiveKitTests {
+    @Test("Named fields distinguish adjacent labels and reject unknown bindings")
+    func namedField() {
+        #expect(EditableFields.normalize("* 控件名称： ") == "控件名称")
+        #expect(EditableFields.normalize("模板名称") != EditableFields.normalize("控件名称"))
+        #expect(EditableFields().consume("not-issued") == nil)
+        #expect(EditableFields.labels(Data(), names: ["控件名称"]).isEmpty)
+    }
+
+    @Test("Field requests use the screen containing the front window")
+    func frontScreen() {
+        let id = CGMainDisplayID()
+        #expect(ScreenCaptureEngine.frontDisplay("22:1:0,0,320,180", displays: [id]) == id)
+        for invalid in ["unknown", "2:3:0,0,,222,44", "1:2:0,0,0,10", "1:2:0,0,NaN,1"] {
+            #expect(ScreenCaptureEngine.frontDisplay(invalid, displays: [id]) == nil)
+        }
+    }
+
     @Test("Local and Python Escape actions never cancel a task or clear ink")
     func escapeOrigin() {
         for tag: Int64 in [DragonDiveConstants.syntheticEventTag, 0x534B5944, 0x05C7D1FE] {
@@ -348,4 +365,11 @@ struct DragonDiveKitTests {
         engine.stop()
         #expect(engine.isRunning == false)
     }
+}
+
+@Test("Check the replacement in UTF-16 without exporting field text")
+func checkLocalField() {
+    #expect(QuartzActionExecutor.replacedText("甲😀乙", range: CFRange(location: 1, length: 2), text: "新") == "甲新乙")
+    #expect(QuartzActionExecutor.replacedText("abc", range: CFRange(location: -1, length: 3), text: "x") == nil)
+    #expect(QuartzActionExecutor.replacedText("abc", range: CFRange(location: 1, length: 4), text: "x") == nil)
 }

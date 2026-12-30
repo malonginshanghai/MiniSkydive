@@ -44,7 +44,7 @@ from ..actions.parser import match_instant_clear, match_instant_partial_prep
 from ..agent.runtime import SkyDiveRuntime, _OVERLAY_VERBS
 from ..agent.screen_steps import input_guard
 from ..agent.desktop_observation import parse_regions
-from ..agent.intent import answer_only, is_stop_request, voice_clarification
+from ..agent.intent import active_direction, answer_only, is_stop_request, voice_clarification
 from ..audio.asr import transcribe_for_session
 from ..audio.asr_correction import correct_asr_text
 from ..audio.asr_lexicon import get_lexicon
@@ -411,7 +411,8 @@ class _SkydiveWireExecutor:
         # case one local pull suffices. Neither path sends a frame to the LLM.
         if current.ts < frame.ts or time.time() - current.ts > .35 or not current.front_window:
             start = time.time()
-            current = await s._capture_fresh_frame(s.latest_app_seq + 1, inspect_controls=False)
+            options = {"inspect_front": True} if cmd.args.get("field_token") else {}
+            current = await s._capture_fresh_frame(s.latest_app_seq + 1, inspect_controls=False, **options)
             if current is None or current.ts < start or not current.front_window:
                 return "missing_focus_frame"
         if max(current.width, current.height) > max(frame.width, frame.height):
@@ -430,6 +431,11 @@ class _SkydiveWireExecutor:
     async def execute(self, cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
         t0 = time.perf_counter()
         verb = cmd.verb.lower()
+        s = self._session
+        child = s.cursor_tasks.jobs.get(self._cursor_meta(cmd)["cursor_id"])
+        owner = child.runtime if child and child.owns_desktop and child.runtime else s.runtime
+        revision = owner._revision
+        owner_task = owner._active_task
 
         if frame and verb in ("click", "double_click", "right_click", "move", "drag", "scroll", "mouse_down", "mouse_up"):
             if frame.display_id and self._session.display_id and frame.display_id != self._session.display_id:
@@ -520,6 +526,11 @@ class _SkydiveWireExecutor:
         # Android phone target (ADB) or headless/WebConsole session without an App ScreenCaptureKit stream:
         # execute touch/GUI/keyboard/wait actions directly via the resolved target executor.
         target_kind = self._session._resolved_target()
+        field_token = cmd.args.get("field_token")
+        if field_token and (verb != "type" or target_kind != "macos" or not frame or not frame.front_window
+                            or not s.latest_app_frame or s.mode != "drive" or not s.drive_consent
+                            or "field_replace" not in s.client_capabilities):
+            return ActionResult(command=cmd, ok=False, error="field_not_found")
         tile_click = cmd.args.get("tile_click") is True
         if tile_click and (target_kind != "macos" or "tile_click" not in self._session.client_capabilities
                            or self._session.latest_app_frame is None or self._session.mode != "drive"):
@@ -586,6 +597,8 @@ class _SkydiveWireExecutor:
             "frame_seq": self._session.latest_app_seq,
             "mode": self._session.mode,
         }
+        if field_token:
+            item["field_token"] = field_token
         if frame and (target is not None or verb in ("type", "press", "hotkey")):
             if frame.front_app:
                 item["expected_app"] = frame.front_app
@@ -598,6 +611,10 @@ class _SkydiveWireExecutor:
             item["frame_width"], item["frame_height"] = _frame_size(use_frame)
             if cmd.args.get("target_label"):
                 item["target_label"] = cmd.args["target_label"]
+                states = [r.checked for r in frame.regions if r.source == "ax"
+                          and r.label == item["target_label"] and r.checked is not None] if frame else []
+                if len(states) == 1:
+                    item["expected_checked"] = states[0]
             if (
                 self._session.runtime.cfg.agent.virtual_cursor
                 and "virtual_cursor" in self._session.client_capabilities
@@ -618,8 +635,13 @@ class _SkydiveWireExecutor:
                     **self._cursor_meta(cmd),
                 )
 
+        # Speech or cancellation can arrive while AX/preflight or cursor
+        # animation is running. Re-check at the last point before the OS.
+        if owner_task and (owner._active_task is not owner_task or owner._cancel_event.is_set()
+                           or revision != owner._revision or not owner._resume_event.is_set()):
+            return ActionResult(command=cmd, ok=False, error="target_changed")
         t_dispatch = time.perf_counter()
-        reply = await self._session.request_cmd(cmd_id, item, timeout=1.5 if tile_click else 30.0)
+        reply = await self._session.request_cmd(cmd_id, item, timeout=1.5 if tile_click else 4.0 if field_token else 30.0)
         ack_ms = round((time.perf_counter() - t_dispatch) * 1000.0, 1)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         ok = bool(reply and reply.get("ok") is True)
@@ -673,6 +695,7 @@ class _SkydiveWireExecutor:
             error=err,
             elapsed_ms=elapsed_ms,
             simulated=(self._session.mode == "dry-run"),
+            input_verified=bool(ok and verb == "type" and reply and reply.get("input_verified") is True),
         )
 
 
@@ -732,6 +755,8 @@ class SkydiveAppSession:
 
         self._task_serial: int = 0
         self._active_task_id: str | None = None
+        self._following: list[tuple[str, str]] = []
+        self._follow_worker = None
         self._tasks: dict[str, dict[str, Any]] = {}
         self._pending_asr_elapsed_ms: float | None = None
         self._step_fast_said: bool = False
@@ -878,7 +903,7 @@ class SkydiveAppSession:
         return ScreenFrame(jpeg_bytes=buf.getvalue(), width=896, height=560, seq=seq)
 
     async def _capture_fresh_frame(
-        self, seq: int, *, inspect_controls: bool = True, inspect_text: bool = False,
+        self, seq: int, *, inspect_controls: bool = True, inspect_text: bool = False, inspect_center=None, inspect_fields=None, inspect_front=False,
     ) -> ScreenFrame | None:
         """Request a pull-based fresh screenshot from the App or connected Android phone."""
         if self.runtime.cfg.agent.dry_run:
@@ -922,8 +947,9 @@ class SkydiveAppSession:
         try:
             inspect_controls = inspect_controls and "desktop_observation" in self.client_capabilities
             await self.emit("media.frame.request", request_id=req_id,
-                            inspect_controls=inspect_controls, inspect_text=inspect_text)
-            fresh = await asyncio.wait_for(fut, timeout=1.45 if inspect_controls else 0.9)
+                            inspect_controls=inspect_controls, inspect_text=inspect_text, inspect_center=inspect_center,
+                            inspect_fields=inspect_fields, inspect_front=bool(inspect_fields or inspect_front))
+            fresh = await asyncio.wait_for(fut, timeout=3.0 if inspect_fields else 1.45 if inspect_controls else 0.9)
             await self.emit(
                 "frame.confirmed",
                 request_id=req_id,
@@ -1045,7 +1071,7 @@ class SkydiveAppSession:
         try:
             record = self._tasks.get(self._active_task_id)
             fields = progress(ev)
-            if record and fields and any(record.get(k) != v for k, v in fields.items()):
+            if record and fields and not self.runtime.user_paused and any(record.get(k) != v for k, v in fields.items()):
                 record.update(fields)
                 await self.emit("task.updated", **record)
             if ev.type == "task.started":
@@ -1130,7 +1156,12 @@ class SkydiveAppSession:
                     reason=status,
                 )
                 await self.set_label("Listening" if self.live_on else "Idle")
+                if self._following and status == "completed":
+                    self._follow_worker = asyncio.create_task(self._continue_queue(self.runtime._active_task))
+                else:
+                    self._following.clear()
             elif ev.type == "task.stopped":
+                self._following.clear()
                 stop_reason = str(ev.data.get("reason") or "user_stop")
                 stop_outcome = (
                     "superseded"
@@ -1151,11 +1182,71 @@ class SkydiveAppSession:
         except Exception:
             pass
 
+    async def _continue_queue(self, prior):
+        if prior:
+            await asyncio.wait([prior])
+        if self.runtime.is_idle and not self._active_task_id and self._following:
+            goal, source = self._following.pop(0)
+            await self._start_task(goal, source=source)
+
+    async def _interruption(self, goal, source):
+        active = [r for r in self._tasks.values() if r.get("state") == "active"]
+        if not active or self._realtime_active():
+            return False
+        kind, payload = active_direction(goal)
+        if not kind:
+            return False
+        rt = self.runtime
+        if kind in ("hold", "resume"):
+            paused = kind == "hold"
+            rt.hold(paused)
+            self.cursor_tasks.held = paused
+            self.cursor_tasks.pause(False)
+            for rec in active:
+                rec["stage"] = "已暂停，说“继续”恢复" if paused else "已恢复，核对当前画面"
+                await self.emit("task.updated", **rec)
+            msg = "任务已暂停，进度已保留。" if paused else "已恢复执行。"
+        elif kind == "status":
+            msg = "；".join(
+                (f"M{rec['cursor_id']+1}" if "cursor_id" in rec else "主任务")
+                + f" 第 {rec.get('step', 0)} 步，{rec.get('stage', '分析中')} {rec.get('objective', '')}"
+                for rec in active)
+        elif kind == "confirm":
+            msg = "任务仍暂停，说“继续”可恢复。" if rt.user_paused else "收到，继续当前任务。"
+        elif kind == "append":
+            if not self._active_task_id or len(self._following) >= 8 or is_stop_request(payload):
+                msg = "未追加任务，请指定空闲鼠标或等待主任务完成。"
+            else:
+                self._following.append((payload, source))
+                msg = f"已排队 {len(self._following)} 项，主任务成功后执行。"
+        elif self._active_task_id and not self.cursor_tasks.held and not rt.user_paused and rt.steer(payload):
+            rec = self._tasks[self._active_task_id]
+            rec["title"] += " · " + payload
+            rec["stage"] = "已收到修正，重新查看屏幕"
+            await self.emit("task.updated", **rec)
+            msg = "已更新主任务。"
+        else:
+            rt.hold(True)
+            self.cursor_tasks.held = True
+            self.cursor_tasks.pause(False)
+            for rec in active:
+                rec["stage"] = "暂不能修改，已保留任务"
+                await self.emit("task.updated", **rec)
+            msg = "当前任务不能直接修改，已暂停。请明确要修改的任务，或说“继续”。"
+        rt.set_soft_pause(False)
+        self.cursor_tasks.pause(False)
+        await self.emit("say", text=msg)
+        self._pending_asr_elapsed_ms = None
+        return True
+
     async def _start_task(self, text: str, *, source: str) -> None:
         goal = text.strip()
         if not goal:
             return
+        if source in ("voice", "text") and await self._interruption(goal, source):
+            return
         if is_stop_request(goal):
+            self._following.clear()
             self._watch_paused_by_escape = True
             self._discard_pending_speech()
             if self._realtime is not None:
@@ -1201,7 +1292,12 @@ class SkydiveAppSession:
                 self.cursor_tasks.pause(False)
         if source == "voice" and (question := voice_clarification(goal)):
             self._watch_paused_by_escape = True
-            await self.runtime.stop_current(reason="clarification_needed")
+            if self._active_task_id:
+                self.runtime.hold(True)
+                self._tasks[self._active_task_id]["stage"] = "等待澄清，已保留任务"
+                await self.emit("task.updated", **self._tasks[self._active_task_id])
+            else:
+                await self.runtime.stop_current(reason="clarification_needed")
             await self.emit("say", text=question)
             return
         self._watch_paused_by_escape = tile_game
@@ -1266,7 +1362,7 @@ class SkydiveAppSession:
         self._partial_asr_task = None
 
     def _discard_pending_speech(self) -> None:
-        self.cursor_tasks.paused = False
+        self.cursor_tasks.pause(False)
         self._speech_cancel_gen += 1
         self._utterance_gen += 1
         self._cancel_partial_asr()
@@ -1299,7 +1395,7 @@ class SkydiveAppSession:
                 print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms -> {partial!r}", flush=True)
                 await self.emit("live.transcript", role="user", text=partial, final=False)
 
-                if self.cursor_tasks.jobs or assignments(partial) or "分别" in partial or "并行" in partial:
+                if self._active_task_id or self.cursor_tasks.jobs or assignments(partial) or "分别" in partial or "并行" in partial:
                     return
                 cleaned_len = len(partial.strip("。，！？,.!?…~～、 "))
                 cfg_a = self.runtime.cfg.agent
@@ -1394,6 +1490,7 @@ class SkydiveAppSession:
 
         def done(task: asyncio.Task[Any]) -> None:
             if current():
+                self.runtime.set_soft_pause(False)
                 self.cursor_tasks.pause(False)
             self._asr_tasks.discard(task)
             self._asr_in_flight -= 1
@@ -1495,6 +1592,7 @@ class SkydiveAppSession:
             req_mode = str(d.get("mode") or "drive")
             self.mode = req_mode if req_mode in self.modes else "drive"
             self.runtime.cfg.agent.dry_run = self.mode == "dry-run"
+            self.runtime.native_drive = self.mode == "drive" and self.drive_consent
             if self.mode == "dry-run":
                 self.runtime.cfg.agent.allow_slow_bash = False
             if displays and isinstance(displays[0], dict) and isinstance(displays[0].get("id"), int):
@@ -1506,6 +1604,7 @@ class SkydiveAppSession:
                 self.client_capabilities = {str(c) for c in caps if isinstance(c, str)}
                 self.runtime.native_front_check = "front_app" in self.client_capabilities
                 self.runtime.native_observation = "desktop_observation" in self.client_capabilities
+                self.runtime.native_fields = "field_replace" in self.client_capabilities
             if isinstance(d.get("live"), bool):
                 self.live_on = d["live"]
                 if not self.live_on:
@@ -1574,6 +1673,7 @@ class SkydiveAppSession:
                     await self.runtime.stop_current(reason="drive_consent_revoked")
                     self.mode = "dry-run"
                     self.runtime.cfg.agent.dry_run = True
+                    self.runtime.native_drive = False
             return
 
         if etype == "input.text.append":
@@ -1919,6 +2019,10 @@ class SkydiveAppSession:
             if self._esc_monitor is not None:
                 self._esc_monitor.stop()
                 self._esc_monitor = None
+            self._following.clear()
+            if self._follow_worker and not self._follow_worker.done():
+                self._follow_worker.cancel()
+                await asyncio.gather(self._follow_worker, return_exceptions=True)
             self._discard_pending_speech()
             if self._realtime is not None:
                 await self._realtime.aclose()

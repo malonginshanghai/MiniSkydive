@@ -29,8 +29,15 @@ def parse_regions(payload: object) -> tuple[ScreenRegion, ...]:
                 and isinstance(role, str) and len(role) <= 40 and source in ("ax", "ocr")
                 and type(x) is int and type(y) is int and 0 <= x < 10000 and 0 <= y < 10000):
             continue
+        def dimension(key):
+            value = item.get(key)
+            return value if type(value) is int and 0 < value <= 10000 else 0
+
         regions.append(ScreenRegion(label.strip(), role, source, x, y, item.get("enabled") is True,
-                                    item.get("selected") is True, item.get("focused") is True))
+                                    item.get("selected") is True, item.get("focused") is True,
+                                    dimension("w"), dimension("h"),
+                                    item.get("checked") if type(item.get("checked")) is bool else None,
+                                    item.get("field_token") if isinstance(item.get("field_token"), str) else None))
     return tuple(regions)
 
 
@@ -91,6 +98,8 @@ def planner_evidence(frame: ScreenFrame | None, space: str, *, compact: bool = F
         x, y = coordinates(frame, region, space)
         label = json.dumps(region.label, ensure_ascii=False)
         state = " disabled" if not region.enabled and region.source == "ax" else ""
+        if region.checked is not None:
+            state += " checked" if region.checked else " unchecked"
         if region.focused:
             state += " focused"
         if region.selected:

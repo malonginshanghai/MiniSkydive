@@ -334,7 +334,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             "mode": driveMode ? "drive" : "dry-run",
             "modes": ["drive", "dry-run"],
             "displays": displays,
-            "capabilities": ["fresh_frame", "virtual_cursor", "tile_click", "front_app", "front_window", "desktop_observation"],
+            "capabilities": ["fresh_frame", "virtual_cursor", "tile_click", "front_app", "front_window", "desktop_observation", "field_replace"],
         ])
     }
 
@@ -515,6 +515,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
         switch type {
         case "session.created":
+            if driveMode { EditableFields.prepareRecognition() }
             sessionId = (d["session"] as? String) ?? ""
             notifyMain { $0.sessionDidChangeConnection(.connected, detail: d["provider"] as? String) }
             Task { await screenCapture.start(includeOwnWindows: includeOwnWindows) }
@@ -609,6 +610,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 cursorID: d["cursor_id"] as? Int,
                 stage: d["stage"] as? String ?? "分析中",
                 step: d["step"] as? Int ?? 0,
+                objective: d["objective"] as? String ?? "",
                 outcome: d["outcome"] as? String ?? "",
                 reason: d["reason"] as? String ?? ""
             )
@@ -621,7 +623,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             Task { [weak self] in
                 guard let self else { return }
                 let before = DesktopFocus.current()
-                guard let (data, meta) = await self.screenCapture.captureFreshFrame(),
+                guard let (data, meta) = await self.screenCapture.captureFreshFrame(frontWindow: d["inspect_front"] as? Bool == true),
                       before == DesktopFocus.current() else {
                     self.sendJSON(type: "media.frame.result", data: ["request_id": requestId, "ok": false])
                     return
@@ -636,7 +638,20 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 var regions: [[String: Any]] = []
                 if inspectControls && before.app != "com.macosx.1bsyl.mahjong" {
                     let bounds = CGDisplayBounds(CGDirectDisplayID(meta.displayId))
-                    regions = await DesktopObservation.collect(jpeg: data, display: bounds, inspectText: inspectText)
+                    var roi: CGRect?
+                    if let center = d["inspect_center"] as? [Double], center.count == 2,
+                       center.allSatisfy({ (0...1).contains($0) }) {
+                        roi = CGRect(x: center[0] - 0.22, y: 1 - center[1] - 0.18, width: 0.44, height: 0.36)
+                            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                    }
+                    if let fields = d["inspect_fields"] as? [String], !fields.isEmpty {
+                        let registry = self.executor.fields
+                        regions = await Task.detached(priority: .userInitiated) {
+                            registry.locate(data, display: bounds, names: fields, focus: before)
+                        }.value
+                    } else {
+                        regions = await DesktopObservation.collect(jpeg: data, display: bounds, inspectText: inspectText, region: roi)
+                    }
                 }
                 guard before == DesktopFocus.current() else {
                     self.sendJSON(type: "media.frame.result", data: ["request_id": requestId, "ok": false])
@@ -677,7 +692,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                                        frameSize: size, targetLabel: item["target_label"] as? String,
                                        tileClick: item["tile_click"] as? Bool == true,
                                        expectedApp: item["expected_app"] as? String,
-                                       expectedWindow: item["expected_window"] as? String)
+                                       expectedWindow: item["expected_window"] as? String,
+                                       expectedChecked: item["expected_checked"] as? Bool,
+                                       fieldToken: item["field_token"] as? String)
             }
             guard !cmds.isEmpty else { return }
             Task { [weak self] in
@@ -720,6 +737,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                     }
                     var entry: [String: Any] = ["cmd_id": outcome.cmdId, "ok": outcome.ok,
                                                  "exec_ms": (CFAbsoluteTimeGetCurrent() - started) * 1000]
+                    if outcome.inputVerified { entry["input_verified"] = true }
                     if let err = outcome.error { entry["error"] = err }
                     results.append(entry)
                 }

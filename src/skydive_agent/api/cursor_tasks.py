@@ -8,6 +8,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from ..agent.intent import is_stop_request, voice_clarification
+from ..agent.native_tasks import NativeTask
 from ..agent.runtime import SkyDiveRuntime, _OVERLAY_VERBS
 from ..context.history_store import HistoryStore
 from ..types import ActionCommand, ActionResult, EngineEvent, ScreenFrame
@@ -29,9 +30,16 @@ _VERB = {"wait": "等待响应", "say": "正在回复", "type": "正在输入", 
 
 
 def progress(event: EngineEvent) -> dict[str, Any]:
+    if event.type == "task.objective":
+        return {k: event.data[k] for k in ("objective", "step", "stage") if k in event.data}
     stage = event.data.get("stage") if event.type == "tiles.progress" else _STAGE.get(event.type)
     if event.type == "action.deferred":
-        stage = {"replan": "暂停操作，重新截图并检查前几步",
+        stage = {"uncertain_delivery": "检查操作是否已送达，防止重复执行",
+                 "objective_mismatch": "目标不符，正在核对控件",
+                 "native_query": "读取本机状态",
+                 "await_model": "等待 DeepSeek 规划下一步",
+                 "live_change": "画面有变化，正在检查目标",
+                 "replan": "暂停操作，重新截图并检查前几步",
                  "target_label_mismatch": "控件名称或状态不符，重新定位",
                  "window_changed": "窗口已变化，正在确认是否为原窗口",
                  "target_outside_screenshot": "目标超出画面，重新定位",
@@ -74,6 +82,11 @@ def assignments(text: str) -> list[tuple[int | None, str]]:
         return result
     if _DEPENDS.search(text) or re.search(r"之后|再|并且|并在|接下来|依次|顺序|前者|后者|两者|对比|之间|之差|总和", text):
         return []
+    running = re.fullmatch(r"(?:请|帮我|分别|同时|检查|查看|查询)*([\w .+、和与-]+?)是否(?:正在|在)运行[。？?]?", text)
+    if running:
+        queries = [f"{name.strip()}是否在运行" for name in re.split(r"、|以及|和|与", running[1])]
+        if 2 <= len(queries) <= 4 and all(NativeTask.parse(q) for q in queries):
+            return [(None, q) for q in queries]
     apps = re.fullmatch(r"(?:请|帮我)?(?:同时|分别|并行)(?:打开|启动)([^，,。；;]+)[。]?", text)
     if apps:
         names = re.split(r"、|以及|和|与", apps[1])
@@ -99,16 +112,17 @@ class CursorTasks:
         self.desktop = asyncio.Lock()
         self.generation = 0
         self.paused = False
+        self.held = False
 
     def pause(self, paused: bool) -> None:
         self.paused = paused
         for job in self.jobs.values():
             if job.runtime:
-                job.runtime.set_soft_pause(paused)
+                job.runtime.set_soft_pause(paused or self.held)
 
     async def stop(self, tid: str | None = None, reason: str = "user_stop") -> None:
         if tid is None:
-            self.paused = False
+            self.held = self.paused = False
         jobs = [j for j in self.jobs.values() if tid is None or j.id == tid]
         for j in jobs:
             j.worker.cancel()
@@ -184,7 +198,7 @@ class CursorJob:
 
     async def on_event(self, ev: EngineEvent) -> None:
         fields = progress(ev)
-        if fields:
+        if fields and not self.group.held:
             await self.update(**fields)
         elif ev.type == "error":
             self.record["notes"].append(str(ev.data.get("message", "执行失败"))[:180])
@@ -254,9 +268,11 @@ class CursorJob:
             )
             self.runtime.native_front_check = s.runtime.native_front_check
             self.runtime.native_observation = s.runtime.native_observation
+            self.runtime.native_drive = s.runtime.native_drive
+            self.runtime.native_fields = s.runtime.native_fields
             self.runtime.on_event(self.on_event)
             await self.runtime.submit_text(self.goal, source=self.source, wait=False)
-            self.runtime.set_soft_pause(self.group.paused)
+            self.runtime.set_soft_pause(self.group.paused or self.group.held)
             result = await self.runtime._active_task
             outcome = result["status"]
         except asyncio.CancelledError:

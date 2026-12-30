@@ -220,11 +220,21 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
         return CGMainDisplayID()
     }
 
-    public func start(includeOwnWindows: Bool = false) async {
+    static func frontDisplay(_ window: String, displays: [CGDirectDisplayID]) -> CGDirectDisplayID? {
+        guard let raw = window.split(separator: ":").last else { return nil }
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+        let numbers = parts.compactMap { Double($0) }
+        guard parts.count == 4, numbers.count == 4, numbers.allSatisfy({ $0.isFinite }),
+              numbers[2] > 0, numbers[3] > 0 else { return nil }
+        let center = CGPoint(x: numbers[0] + numbers[2] / 2, y: numbers[1] + numbers[3] / 2)
+        return displays.first { CGDisplayBounds($0).contains(center) }
+    }
+
+    public func start(includeOwnWindows: Bool = false, preferredDisplay: CGDirectDisplayID? = nil) async {
         self.includeOwnWindows = includeOwnWindows
         await stop()
 
-        let preferredId = await MainActor.run { Self.preferredActiveDisplayID() }
+        let preferredId = await MainActor.run { preferredDisplay ?? Self.preferredActiveDisplayID() }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let mainId = CGMainDisplayID()
@@ -298,11 +308,18 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
     /// The streaming path is throttled and change-gated (and may not emit at all while a frozen frame is
     /// static), which can leave post-action verification with a stale pre-action frame. This pull path
     /// always captures the current display so the runtime can confirm an action's real visual result.
-    public func captureFreshFrame() async -> (Data, CapturedFrameMeta)? {
-        let preferredId = await MainActor.run { Self.preferredActiveDisplayID() }
-        if !isCapturing || preferredId != activeDisplayId {
-            await start(includeOwnWindows: includeOwnWindows)
+    public func captureFreshFrame(frontWindow: Bool = false) async -> (Data, CapturedFrameMeta)? {
+        let preferredId = await MainActor.run { () -> CGDirectDisplayID in
+            if frontWindow, let display = Self.frontDisplay(DesktopFocus.current().window,
+                    displays: self.currentDisplays().map({ CGDirectDisplayID($0.id) })) {
+                return display
+            }
+            return Self.preferredActiveDisplayID()
         }
+        if !isCapturing || preferredId != activeDisplayId {
+            await start(includeOwnWindows: includeOwnWindows, preferredDisplay: preferredId)
+        }
+        guard activeDisplayId == preferredId else { return nil }
         let image: CGImage
 #if swift(>=5.9)
         if #available(macOS 14.0, *) {

@@ -142,6 +142,10 @@ class Pause(Exception):
     """A safety check stopped execution. Never fall back to inferred coordinates."""
 
 
+class Reobserve(Exception):
+    """A pause invalidated a proposed click before it was sent."""
+
+
 class TilePlayer:
     def __init__(self, runtime: SkyDiveRuntime):
         self.rt = runtime
@@ -184,8 +188,18 @@ class TilePlayer:
     async def _progress(self, stage: str):
         await self.rt._emit("tiles.progress", step=self.matched+1, stage=stage)
 
+    async def _wait_for_resume(self):
+        if self.rt._resume_event.is_set():
+            return False
+        start = time.monotonic()
+        await self.rt._resume_event.wait()
+        self.deadline += time.monotonic()-start
+        return True
+
     async def _next(self, previous, delay, *, refit=False):
         await asyncio.sleep(delay)
+        if await self._wait_for_resume():
+            refit = True
         if self.rt._cancel_event.is_set():
             raise asyncio.CancelledError
         if refit:
@@ -207,7 +221,8 @@ class TilePlayer:
 
     async def _click(self, frame, board, tile, cid):
         rt = self.rt
-        await rt._resume_event.wait()
+        if await self._wait_for_resume():
+            raise Reobserve
         if rt._cancel_event.is_set():
             raise asyncio.CancelledError
         if time.monotonic() > self.deadline or time.time()-frame.ts > 1.2:
@@ -220,6 +235,9 @@ class TilePlayer:
         args = dict(x=x, y=y, cursor_id=cid, tile_click=True)
         command = ActionCommand("click", args, f"@M{cid+1} click {x} {y}")
         result = await rt.executor.execute(command, frame)
+        if not result.ok and result.error == "target_changed" and not rt._resume_event.is_set():
+            await self._wait_for_resume()
+            raise Reobserve
         if not result.ok or result.simulated:
             raise Pause("未能安全点击。请确认 Mahjong !! 在前台且已允许辅助功能。")
 
@@ -443,7 +461,13 @@ class TilePlayer:
             rt._tasks_processed += 1
             await rt._emit("task.started", goal=goal, source=source)
             try:
-                reason = await self._play(limit) if limit else await self._hint()
+                while True:
+                    try:
+                        reason = await self._play(limit) if limit else await self._hint()
+                        break
+                    except Reobserve:
+                        self.grid = self.pitch = None
+                        await self._progress("已恢复，重新识别选牌和可消除目标")
                 status = "completed"
             except Pause as exc:
                 status, reason = "paused", str(exc)

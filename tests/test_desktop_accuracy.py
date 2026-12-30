@@ -978,3 +978,435 @@ def test_native_action_completion_requires_observed_postcondition(tmp_path, show
     else:
         assert not any(line.startswith("done") for line in calls)
         assert llm.reflections == 1
+
+
+def observed_frame(seq=1, *, checked=False, label="自动换行", x=5000, changed=None):
+    from dataclasses import replace
+    from skydive_agent.agent.desktop_observation import parse_regions
+
+    region = dict(label=label, source="ax", role="AXCheckBox", x=x, y=2500,
+                  w=800, h=900, enabled=True, checked=checked)
+    return replace(desktop_capture(seq, changed=changed), regions=parse_regions([region]))
+
+
+def make_native(tmp_path, llm, calls, pull):
+    rt = runtime(tmp_path, llm, calls)
+    rt.native_front_check = rt.cfg.agent.verify_each_action = rt.native_observation = True
+    rt._fresh_frame_provider = pull
+    return rt
+
+
+def test_bounds_promote_only_enabled_unambiguous_control():
+    from dataclasses import replace
+    from skydive_agent.agent.desktop_plan import bind_hit
+    frame = observed_frame()
+    r, = frame.regions
+    cmd = parse_action_line("click 150 45")
+    assert bind_hit(cmd, frame, "pixel").args == dict(x=160, y=45, target_label=r.label)
+    assert bind_hit(cmd, replace(frame, regions=(r, r)), "pixel") is None
+    assert bind_hit(cmd, replace(frame, regions=(replace(r, enabled=False),)), "pixel") is None
+    for item in (replace(r, source="ocr"), replace(r, x=6000), replace(r, width=0)):
+        assert bind_hit(cmd, replace(frame, regions=(item,)), "pixel") is cmd
+
+
+def test_no_llm_verified_multi_step_relocates_and_does_not_toggle_twice(tmp_path):
+    calls = []
+    def pull(seq, **_):
+        from dataclasses import replace
+        a = observed_frame(seq, checked=seq >= 2)
+        b = observed_frame(seq, label="状态栏", checked=seq >= 3, x=3000 if seq == 1 else 8000)
+        return replace(a, regions=a.regions+b.regions)
+
+    rt = make_native(tmp_path, Script(), calls, pull)
+    result = asyncio.run(rt.submit_text("勾选自动换行，然后勾选状态栏"))
+    assert result["status"] == "completed", result
+    assert calls == ['activate "自动换行"', 'activate "状态栏"']
+    assert result["steps"][1]["actions"][0]["args"]["x"] == 256
+    calls.clear()
+    result = asyncio.run(rt.submit_text("勾选状态栏"))
+    assert result["status"] == "completed" and not calls
+
+
+def test_switch_requires_state_even_when_pixels_change(tmp_path):
+    class Optimist(Script):
+        async def reflect_low_thinking(self, messages):
+            return LLMCallResult(content=json.dumps(dict(task_completed=True, should_continue=False,
+                                                         next_action_plan="")), elapsed_ms=1)
+    calls = []
+    rt = make_native(tmp_path, Optimist('say "完成"\ndone'), calls,
+                     lambda seq, **k: observed_frame(seq, changed=(130, 25, 174, 59) if seq > 1 else None))
+    result = asyncio.run(rt.submit_text("勾选自动换行"))
+    assert result["status"] == "paused", result
+    assert calls[0] == 'activate "自动换行"' and 'say "完成"' not in calls
+
+
+def test_recovery_needs_new_evidence_and_has_absolute_limit():
+    from skydive_agent.agent.desktop_plan import Recovery
+    a = Recovery()
+    assert a.allow(observed_frame(), "target_changed") and a.allow(observed_frame(), "stalled")
+    assert not a.allow(observed_frame(changed=(0, 0, 30, 15)), "stalled")
+    assert a.allow(observed_frame(checked=True), "stalled")
+    assert a.allow(observed_frame(label="next"), "stalled")
+    assert not a.allow(observed_frame(label="another"), "stalled")
+
+
+def test_icon_hint_only_unique_unambiguous_nearby_match():
+    from skydive_agent.agent.desktop_plan import icon_hint
+
+    cmd = parse_action_line("click 100 70")
+    before = desktop_capture(changed=(94, 64, 106, 76))
+    after = desktop_capture(changed=(116, 64, 128, 76))
+    assert "(122,70)" in icon_hint(before, after, cmd, "pixel")
+    assert not icon_hint(before, after, parse_action_line("click 200 70"), "pixel")
+    assert not icon_hint(before, before, cmd, "pixel")
+
+
+def test_unknown_delivery_recaptures_once_and_never_retypes(tmp_path):
+    calls = []
+    rt = make_native(tmp_path, Script('type "草稿"'), calls, lambda seq, **k: observed_frame(seq))
+    async def execute(cmd, frame):
+        calls.append(cmd.verb)
+        return ActionResult(cmd, ok=False, error="input_unconfirmed")
+    rt.executor = CallbackExecutor(execute)
+    result = asyncio.run(rt.submit_text("输入“草稿”"))
+    assert result["status"] == "paused" and calls == ["type", "say"]
+    assert rt._frame_seq == 2
+
+
+def test_local_field_confirmation_without_returning_value(tmp_path):
+    calls = []
+    rt = make_native(tmp_path, Script('type "草稿"'), calls, lambda seq, **k: observed_frame(seq))
+    async def execute(cmd, frame):
+        calls.append(cmd.verb)
+        return ActionResult(cmd, input_verified=True)
+    rt.executor = CallbackExecutor(execute)
+    result = asyncio.run(rt.submit_text("输入“草稿”"))
+    assert result["status"] == "completed" and calls == ["type"]
+
+
+def test_stream_is_still_generating_when_verification_starts(tmp_path):
+    async def run():
+        ready = asyncio.Event()
+        class SlowTail(Script):
+            async def stream_fast_action(self, messages):
+                yield "click 150 45\n"
+                await asyncio.wait_for(ready.wait(), .8)
+                yield 'done "乐观预测"\n'
+        def pull(seq, **k):
+            if seq > 1:
+                ready.set()
+            return observed_frame(seq, changed=(156, 38, 179, 49) if seq > 1 else None)
+        calls = []
+        rt = make_native(tmp_path, SlowTail(), calls, pull)
+        rt.cfg.agent.max_steps_per_task = 1
+        result = await rt.submit_text("设置当前页面的显示方式")
+        assert ready.is_set() and "error" not in result, result
+        assert calls == ["click 150 45"]
+    asyncio.run(run())
+
+
+def test_strategy_aggregates_are_scoped_and_fallback_is_safe(tmp_path):
+    from skydive_agent.context.strategy_store import StrategyStore
+    store = StrategyStore(tmp_path)
+    for _ in range(3):
+        store.update("com.apple.Safari", "point", False, 40)
+    assert store.update("com.apple.Safari") == "inspect"
+    assert not store.update("com.apple.finder")
+    assert not StrategyStore(tmp_path / "missing").update("com.apple.finder", "point", True, 5)
+
+
+def test_voice_pause_status_append_and_continue_preserve_identity(tmp_path):
+    async def run():
+        s = SkydiveAppSession(None, runtime(tmp_path, Script(), []))
+        s.emit = AsyncMock()
+        rt = s.runtime
+        rt._state = "running"
+        rt._current_goal = "整理工作簿"
+        rt._steerable = True
+        s._active_task_id = "test"
+        s._tasks["test"] = dict(task_id="test", state="active", title="整理工作簿", step=2)
+        for sentence in ("暂停", "到哪一步了？", "好的", "完成后再打开日历"):
+            await s._start_task(sentence, source="voice")
+            rt.set_soft_pause(False)
+            assert rt.user_paused and not rt._resume_event.is_set()
+            assert s._active_task_id == "test" and rt._current_goal == "整理工作簿"
+        assert s._following == [("打开日历", "voice")]
+        await s._start_task("继续", source="voice")
+        assert rt._resume_event.is_set()
+        await s._start_task("改成按月份分组", source="voice")
+        assert rt._revision == 1 and "按月份分组" in rt._current_goal
+        await s._start_task("停止", source="voice")
+        assert not s._following and rt.is_idle
+    asyncio.run(run())
+
+
+def test_revision_during_model_discards_old_click(tmp_path):
+    async def run():
+        calls = []
+        class Revise(Script):
+            n = 0
+            async def stream_fast_action(self, messages):
+                self.n += 1
+                if self.n == 1:
+                    assert rt.steer("改成查看图表")
+                    yield "click 30 40\n"
+                elif self.n == 2:
+                    assert "改成查看图表" in str(messages[-1])
+                    yield "click 150 45\n"
+                else:
+                    yield 'done "已查看"\n'
+        rt = make_native(tmp_path, Revise(), calls,
+                         lambda seq, **k: observed_frame(seq, changed=(156, 38, 179, 49) if seq > 2 else None))
+        result = await rt.submit_text("查看报表")
+        assert result["status"] == "completed", result
+        assert "click 30 40" not in calls and calls[0] == "click 150 45"
+    asyncio.run(run())
+
+
+def test_native_file_metadata_no_overwrite_and_no_shell(tmp_path):
+    from skydive_agent.agent.native_tasks import NativeTask
+    (tmp_path/"Desktop").mkdir()
+    task = NativeTask.parse("在桌面新建名为“月报”的文件夹")
+    assert task.perform(tmp_path)[0]
+    assert not task.perform(tmp_path)[0]
+    assert "1 个" in NativeTask.parse("桌面上有多少个文件夹").perform(tmp_path)[1]
+    for text in ("在桌面新建名为“../月报”的文件夹", "在桌面新建名为“.”的文件夹",
+                 "输入“打开日历”", "不要检查Safari是否在运行", "查看下载后删除文件"):
+        assert NativeTask.parse(text) is None
+
+
+def test_native_queries_parallel_on_four_cursors(tmp_path, monkeypatch):
+    import threading
+    from skydive_agent.agent.native_tasks import NativeTask
+    async def run():
+        s = SkydiveAppSession(None, runtime(tmp_path, Script(), []))
+        s.emit = AsyncMock()
+        s.runtime.native_drive = s.runtime.native_front_check = True
+        s.runtime.cfg.agent.device_target = "macos"
+        barrier = threading.Barrier(4)
+        def query(task):
+            barrier.wait(timeout=2)
+            return True, "本机结果"
+        monkeypatch.setattr(NativeTask, "perform", query)
+        await s._start_task("分别检查Safari、日历、计算器和Excel是否在运行", source="voice")
+        assert len(s.cursor_tasks.jobs) == 4
+        await asyncio.gather(*(job.worker for job in s.cursor_tasks.jobs.values()))
+        assert all(rec["state"] == "done" for rec in s._tasks.values()), s._tasks
+        assert s.cursor_tasks.generation == 0
+    asyncio.run(run())
+
+
+def test_unverified_action_goal_rejects_optimistic_reply(tmp_path):
+    class Optimist(Script):
+        async def reflect_low_thinking(self, messages):
+            return LLMCallResult(content=json.dumps(dict(task_completed=True, should_continue=False,
+                                                         next_action_plan="")), elapsed_ms=1)
+    calls = []
+    rt = make_native(tmp_path, Optimist('say "已完成"\ndone "已完成"'), calls,
+                     lambda seq, **k: observed_frame(seq))
+    result = asyncio.run(rt.submit_text("新建一个空白工作簿"))
+    assert result["status"] == "paused" and all("已完成" not in line for line in calls)
+
+
+def test_ocr_does_not_trigger_action_on_its_own(tmp_path):
+    from dataclasses import replace
+    from skydive_agent.agent.desktop_plan import Checklist
+    plan = Checklist.build("点击预览")
+    frame = observed_frame(label="预览")
+    r = replace(frame.regions[0], role="text", source="ocr", checked=None)
+    frame = replace(frame, regions=(r,))
+    assert not plan.propose(frame, "pixel")
+    assert plan.allowed(parse_action_line("click 160 45"), frame)
+    assert not plan.allowed(parse_action_line("click 120 45"), frame)
+    assert not plan.allowed(parse_action_line("click 160 45"), replace(frame, regions=(r, r)))
+
+
+def test_checked_while_waiting_never_gets_a_second_click(tmp_path):
+    calls = []
+    rt = make_native(tmp_path, Script(), calls, lambda seq, **k: observed_frame(seq, checked=seq > 1))
+    async def execute(cmd, frame):
+        calls.append(cmd.verb)
+        return ActionResult(cmd, ok=False, error="target_changed")
+    rt.executor = CallbackExecutor(execute)
+    result = asyncio.run(rt.submit_text("勾选自动换行"))
+    assert result["status"] == "completed" and calls == ["click"], result
+
+
+def test_wire_rechecks_pause_after_preflight(tmp_path):
+    async def run():
+        s = SkydiveAppSession(None, runtime(tmp_path, Script(), []))
+        s.emit, s.request_cmd = AsyncMock(), AsyncMock()
+        s.client_capabilities = {"front_window"}
+        s.runtime.cfg.agent.device_target = "macos"
+        s.mode = "drive"
+        s.runtime._active_task = asyncio.current_task()
+        frame = s.latest_app_frame = observed_frame()
+        async def hold_during_check(cmd, frame):
+            s.runtime.hold(True)
+        s._wire_executor._preflight = hold_during_check
+        result = await s._wire_executor.execute(parse_action_line("click 160 45"), frame)
+        assert not result.ok and result.error == "target_changed"
+        s.request_cmd.assert_not_awaited()
+        s.runtime._active_task = None
+    asyncio.run(run())
+
+
+def test_sequential_app_checks_need_each_foreground_identity(tmp_path):
+    calls = []
+    bundles = ["com.apple.Notes", "com.apple.finder", "com.apple.Safari"]
+    rt = make_native(tmp_path, Script(), calls,
+                     lambda seq, **kw: desktop_capture(seq, app=bundles[seq-1]))
+    result = asyncio.run(rt.submit_text("打开Finder，然后打开Safari"))
+    assert result["status"] == "completed", result
+    assert calls == ['open_app "Finder"', 'open_app "Safari"']
+
+
+def test_queued_task_runs_only_after_success(tmp_path):
+    async def run():
+        s = SkydiveAppSession(None, runtime(tmp_path, Script(), []))
+        s.emit = AsyncMock()
+        s._start_task = AsyncMock()
+        s._following.append(("打开日历", "voice"))
+        await s.runtime._emit("task.completed", status="paused", total_steps=1)
+        assert not s._following
+        s._start_task.assert_not_called()
+        s._following.append(("打开日历", "voice"))
+        await s.runtime._emit("task.completed", status="completed", total_steps=2)
+        await s._follow_worker
+        s._start_task.assert_awaited_once_with("打开日历", source="voice")
+    asyncio.run(run())
+
+
+def test_instruction_only_uses_verbatim_spans():
+    from skydive_agent.agent.instruction import field_edit, validate
+    goal = "帮我把客户简称改为星河"
+    plan = dict(steps=[goal], target="客户简称", value="星河", check="field")
+    hint = validate(json.dumps(plan), goal)
+    assert field_edit(goal, "text", hint).names == ("客户简称",)
+    assert not field_edit(goal, "text")
+    assert not validate(json.dumps(plan), "不要" + goal)
+    for change in [dict(steps=[goal, "提交"]), dict(value="星河集团"), dict(target="模板名称"), dict(check=[])]:
+        assert not validate(json.dumps({**plan, **change}), goal)
+    for utterance in ("不要把控件名称改为测试", "把标题改为测试并点击保存", "把文件名称改成草稿", "把备注改为A，然后提交"):
+        assert not field_edit(utterance, "voice")
+    assert field_edit("把空间名称改为示例审批", "text").names == ("空间名称",)
+    assert field_edit("是改这个控件的名称，改成示例审批", "voice").names == ("控件名称",)
+    assert field_edit("把备注改为“不要提交，先审核”", "text").value == "不要提交，先审核"
+
+
+@pytest.mark.parametrize("scenario", ["verified", "ambiguous", "timeout", "unconfirmed", "changed", "invented"])
+def test_named_field_one_instruction_pass_and_no_blind_replay(tmp_path, scenario):
+    from dataclasses import replace
+    from skydive_agent.agent.desktop_observation import parse_regions
+    goal = "把空间名称改为示例审批"
+    llm = Script()
+    plan = dict(steps=[goal], target="空间名称", value="示例审批", check="field")
+    if scenario == "invented":
+        plan["value"] = "示例审批并保存"
+    llm.organize_instruction = AsyncMock(return_value=(json.dumps(plan), {}))
+    if scenario == "timeout":
+        llm.organize_instruction.side_effect = asyncio.TimeoutError()
+    sent, inspected = [], []
+
+    async def pull(seq, **opts):
+        if opts.get("inspect_fields"):
+            inspected.append(opts["inspect_fields"])
+        hit = dict(label="控件名称", role="AXTextField", source="ax", x=4000, y=5400,
+                   enabled=True, field_token=f"bound-{len(inspected)}")
+        return replace(desktop_capture(seq), regions=parse_regions([hit] * (2 if scenario == "ambiguous" else 1)))
+
+    async def execute(cmd, frame):
+        if cmd.verb != "type":
+            assert cmd.verb == "say"
+            return ActionResult(command=cmd)
+        sent.append(cmd.args)
+        if scenario == "changed" and len(sent) == 1:
+            return ActionResult(command=cmd, ok=False, error="target_changed")
+        return ActionResult(command=cmd, input_verified=scenario != "unconfirmed")
+
+    rt = make_native(tmp_path, llm, [], pull)
+    rt.native_drive = rt.native_fields = True
+    rt.executor = CallbackExecutor(execute)
+    result = asyncio.run(rt.submit_text(goal, source="voice"))
+    llm.organize_instruction.assert_awaited_once()
+    assert llm.organize_instruction.await_args.args[0][-1] == {"role": "user", "content": goal}
+    assert inspected == [["空间名称", "控件名称"]] * (2 if scenario in ("ambiguous", "changed") else 1)
+    assert result["status"] == ("paused" if scenario in ("ambiguous", "unconfirmed") else "completed")
+    assert len(sent) == (0 if scenario == "ambiguous" else 2 if scenario == "changed" else 1)
+    for index, args in enumerate(sent, 1):
+        assert args == dict(text="示例审批", field_token=f"bound-{index}")
+
+
+def test_bound_field_wire_verification_and_consent(tmp_path):
+    from skydive_agent.types import ActionCommand
+
+    async def run():
+        s = SkydiveAppSession(None, runtime(tmp_path, Script(), []))
+        s.runtime.cfg.agent.device_target = "macos"
+        s.mode, s.display_id = "drive", 7
+        s.client_capabilities = {"front_window", "front_app", "field_replace"}
+        s.emit = AsyncMock()
+        s.request_cmd = AsyncMock(return_value={"ok": True, "input_verified": True})
+        cmd = ActionCommand("type", dict(text="示例审批", field_token="unique"), 'type "示例审批"')
+        s.latest_app_frame = desktop_capture()
+        s.drive_consent = False
+        assert not (await s._wire_executor.execute(cmd, s.latest_app_frame)).ok
+        s.drive_consent = True
+        assert (await s._wire_executor.execute(cmd, s.latest_app_frame)).input_verified
+        s.request_cmd.assert_awaited_once()
+        item = s.request_cmd.await_args.args[1]
+        assert item["field_token"] == "unique" and item["expected_window"] == s.latest_app_frame.front_window
+        assert item["line"] == 'type "示例审批"'
+    asyncio.run(run())
+
+
+def test_stop_bypasses_instruction_pass(tmp_path):
+    llm = Script()
+    llm.organize_instruction = AsyncMock()
+    rt = make_native(tmp_path, llm, [], None)
+    rt.native_drive = True
+    assert asyncio.run(rt.submit_text("停止当前任务"))["status"] == "stopped"
+    llm.organize_instruction.assert_not_awaited()
+
+
+def test_relocating_field_cannot_switch_windows(tmp_path):
+    from dataclasses import replace
+    from skydive_agent.agent.desktop_observation import parse_regions
+    calls = []
+
+    async def pull(seq, **opts):
+        if seq == 1:
+            return desktop_capture(seq)
+        hit = dict(label="备注", role="AXTextField", source="ax", x=4500, y=5400,
+                   enabled=True, field_token="wrong-window")
+        return replace(desktop_capture(seq, window="22:2:0,0,320,180"), regions=parse_regions([hit]))
+
+    rt = make_native(tmp_path, Script(), calls, pull)
+    rt.native_fields = rt.native_drive = True
+    assert asyncio.run(rt.submit_text("把备注改为草稿"))["status"] == "paused"
+    assert calls == ["say"]
+
+
+def test_generic_instruction_guidance_precedes_execution(tmp_path):
+    goal = "输入“草稿”"
+    events = []
+
+    class Prepared(Script):
+        async def organize_instruction(self, messages):
+            events.append("organize")
+            return json.dumps(dict(steps=[goal], target="", value="草稿", check="field")), {}
+
+        async def stream_fast_action(self, messages):
+            events.append("plan")
+            assert "回读原输入框的完整内容" in json.dumps(messages, ensure_ascii=False)
+            yield 'type "草稿"\n'
+
+    async def execute(cmd, frame):
+        events.append(cmd.verb)
+        return ActionResult(cmd, input_verified=True)
+
+    rt = make_native(tmp_path, Prepared(), [], lambda seq, **kw: observed_frame(seq))
+    rt.native_fields = rt.native_drive = True
+    rt.executor = CallbackExecutor(execute)
+    assert asyncio.run(rt.submit_text(goal))["status"] == "completed"
+    assert events == ["organize", "plan", "type"]

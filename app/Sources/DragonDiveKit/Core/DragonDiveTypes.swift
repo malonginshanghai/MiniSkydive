@@ -74,6 +74,7 @@ public struct TaskRecord: Identifiable, Equatable, Sendable {
     public var updatedAt: Date
     public var startedAt: Date
     public var cursorID: Int?
+    public var objective: String
     public var stage: String
     public var step: Int
     public var outcome: String
@@ -105,9 +106,10 @@ public struct TaskRecord: Identifiable, Equatable, Sendable {
     }
 
     public init(id: String, title: String, state: String, notes: [String] = [], updatedAt: Date = Date(),
-                cursorID: Int? = nil, stage: String = "分析中", step: Int = 0, outcome: String = "", reason: String = "") {
+                cursorID: Int? = nil, stage: String = "分析中", step: Int = 0, objective: String = "", outcome: String = "", reason: String = "") {
         self.startedAt = updatedAt
         self.cursorID = cursorID
+        self.objective = objective
         self.stage = stage
         self.step = step
         self.outcome = outcome
@@ -203,13 +205,18 @@ public struct IncomingCommand: Equatable, Sendable {
 
     public let frameSize: CGSize?
     public let targetLabel: String?
+    public let expectedChecked: Bool?
+    public let fieldToken: String?
     public let tileClick: Bool
     public let expectedApp: String?
     public let expectedWindow: String?
 
     public init(cmdId: String, line: String, frameSeq: UInt32, mode: String, displayId: Int?,
                 frameSize: CGSize? = nil, targetLabel: String? = nil, tileClick: Bool = false,
-                expectedApp: String? = nil, expectedWindow: String? = nil) {
+                expectedApp: String? = nil, expectedWindow: String? = nil, expectedChecked: Bool? = nil,
+                fieldToken: String? = nil) {
+        self.fieldToken = fieldToken
+        self.expectedChecked = expectedChecked
         self.expectedWindow = expectedWindow
         self.expectedApp = expectedApp
         self.tileClick = tileClick
@@ -228,7 +235,10 @@ public struct CommandOutcome: Equatable, Sendable {
     public let ok: Bool
     public let error: String?
 
-    public init(cmdId: String, ok: Bool, error: String? = nil) {
+    public let inputVerified: Bool
+
+    public init(cmdId: String, ok: Bool, error: String? = nil, inputVerified: Bool = false) {
+        self.inputVerified = inputVerified
         self.cmdId = cmdId
         self.ok = ok
         self.error = error

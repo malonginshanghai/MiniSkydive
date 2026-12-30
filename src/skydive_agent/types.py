@@ -25,6 +25,10 @@ class ScreenRegion:
     enabled: bool
     selected: bool
     focused: bool
+    width: int = 0
+    height: int = 0
+    checked: bool | None = None
+    field_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,7 @@ class ActionResult:
     elapsed_ms: float = 0.0
     simulated: bool = False
     finished_at: float = field(default_factory=time.time)
+    input_verified: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
