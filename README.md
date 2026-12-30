@@ -23,6 +23,10 @@
   </p>
 </div>
 
+## DragonDive · macOS model picker
+
+Use the key icon on the floating bar, choose a provider and enter its API key. DragonDive sets the endpoint and model, and keeps each provider’s key separate. [Download the current main branch](https://github.com/malonginshanghai/MiniSkydive/archive/refs/heads/main.zip) · [Setup and provider list](docs/model-setup.md)
+
 ## This fork · DragonDive R3
 
 **[Download DragonDive R3](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r3)** | [English quickstart](docs/fork-quickstart.md) | [中文安装指南](docs/fork-quickstart.zh-CN.md) | [Release notes](docs/fork-release-notes.md)
@@ -156,7 +160,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
     "dialect": "deepseek",
     "url": "https://api.example.com/v1",
     "model": "your-vision-model",
-    "token": "sk-your-vision-llm-api-key",
+    "token": "REPLACE_WITH_VISION_API_KEY",
     "virtual_cursor": true,
     "asr": { "mode": "local" }
   }'
@@ -168,7 +172,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
     "dialect": "openai_realtime",
     "url": "wss://api.openai.com/v1/realtime",
     "model": "gpt-4o-realtime-preview",
-    "token": "sk-your-openai-api-key",
+    "token": "REPLACE_WITH_OPENAI_API_KEY",
     "virtual_cursor": true
   }'
 ```

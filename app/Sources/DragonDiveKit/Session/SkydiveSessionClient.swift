@@ -249,9 +249,10 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         req.timeoutInterval = 6.0
         do {
             req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (_, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                let msg = String(data: data, encoding: .utf8) ?? "HTTP error"
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let msg = status == 409 ? "任务进行中，请结束后再切换模型" : "服务端未接受配置（\(status)）"
                 return .failure(NSError(domain: "DragonDive", code: 10, userInfo: [NSLocalizedDescriptionKey: msg]))
             }
             if let fetched = await fetchRuntimeConfig(wsURL: wsURL) {

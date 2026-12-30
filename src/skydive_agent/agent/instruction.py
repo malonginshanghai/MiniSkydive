@@ -90,7 +90,7 @@ def validate(raw, goal):
 async def organize(rt, goal):
     if not rt.native_drive or not hasattr(rt.llm, "organize_instruction") or len(goal) > 1600:
         return ""
-    await rt._emit("task.objective", stage="DeepSeek 整理指令", objective="核对目标、原文和完成条件")
+    await rt._emit("task.objective", stage="AI 整理指令", objective="核对目标、原文和完成条件")
     started = time.perf_counter()
     hint = ""
     try:

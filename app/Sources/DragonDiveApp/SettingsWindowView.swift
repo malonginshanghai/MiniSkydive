@@ -8,14 +8,72 @@ struct ClearModelKeyButton: View {
     @State private var confirming = false
 
     var body: some View {
-        Button("Clear") { confirming = true }
+        Button("清除") { confirming = true }
             .disabled(vm.isSavingConfig)
             .alert("清除模型 API Key？", isPresented: $confirming) {
                 Button("取消", role: .cancel) {}
                 Button("清除密钥", role: .destructive) { vm.applyConfig(clearLLMToken: true) }
             } message: {
-                Text("将删除本机保存的模型密钥。清除后无法撤销，需重新输入密钥才能调用模型。")
+                Text("仅清除所选服务的密钥，其他服务的密钥会保留。")
             }
+    }
+}
+
+struct ModelPicker: View {
+    @ObservedObject var vm: DragonDiveViewModel
+
+    var body: some View {
+        Picker("模型", selection: Binding(get: { vm.presetID }, set: vm.selectPreset)) {
+            ForEach([true, false], id: \.self) { domestic in
+                Section(domestic ? "国内" : "国际") {
+                    ForEach(ModelPreset.presets.filter { $0.domestic == domestic }) { preset in
+                        Text(preset.title).tag(preset.id)
+                    }
+                }
+            }
+            Divider()
+            Text("自定义接口").tag("custom")
+        }
+        .pickerStyle(.menu)
+        .disabled(vm.isSavingConfig)
+    }
+}
+
+struct ModelKeyField: View {
+    @ObservedObject var vm: DragonDiveViewModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SecureField(vm.hasSavedLLMToken ? "已配置，留空沿用" : "填写所选服务的 API Key", text: $vm.llmTokenInput)
+                .font(.system(.body, design: .monospaced))
+                .textFieldStyle(.roundedBorder)
+            if vm.hasSavedLLMToken {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(MSDesign.emerald)
+                ClearModelKeyButton(vm: vm)
+            }
+        }
+        .disabled(vm.isSavingConfig)
+    }
+}
+
+struct CustomModelFields: View {
+    @ObservedObject var vm: DragonDiveViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("协议", selection: Binding(get: { vm.llmDialect }, set: { dialect in
+                vm.customEndpoint("", dialect: dialect)
+                vm.llmModel = ""
+            })) {
+                Text("OpenAI 兼容").tag("openai")
+                Text("本地模板").tag("deepseek")
+                Text("OpenAI Realtime").tag("openai_realtime")
+                Text("Gemini Live").tag("gemini_live")
+            }.pickerStyle(.menu)
+            TextField("接口地址（HTTPS 或 WSS）", text: Binding(get: { vm.llmBaseURL },
+                set: { vm.customEndpoint($0, dialect: vm.llmDialect) }))
+            TextField("模型 ID", text: $vm.llmModel)
+        }.textFieldStyle(.roundedBorder).disabled(vm.isSavingConfig)
     }
 }
 
@@ -78,34 +136,16 @@ struct SettingsWindowView: View {
 
     private var apiTab: some View {
         Form {
-            Section("Vision Reasoning LLM & Realtime API") {
-                Picker("Protocol", selection: $vm.llmDialect) {
-                    Text("HTTP VLM").tag("deepseek")
-                    Text("OpenAI Realtime").tag("openai_realtime")
-                    Text("Gemini Live").tag("gemini_live")
+            Section("模型与密钥") {
+                ModelPicker(vm: vm)
+                if vm.presetID == "custom" {
+                    CustomModelFields(vm: vm)
+                } else {
+                    Text(vm.llmBaseURL).font(.caption.monospaced()).foregroundStyle(.secondary)
                 }
-                .pickerStyle(.segmented)
-                TextField(vm.llmDialect == "deepseek" ? "API Base URL" : "Realtime WebSocket URL (optional)", text: $vm.llmBaseURL)
-                    .font(.system(.body, design: .monospaced))
-                TextField(vm.llmDialect == "deepseek" ? "Vision Model" : "Realtime Model ID", text: $vm.llmModel)
-                    .font(.system(.body, design: .monospaced))
-                HStack {
-                    SecureField(
-                        vm.hasSavedLLMToken ? "Saved (enter to replace)" : "API Key (sk-...)",
-                        text: $vm.llmTokenInput
-                    )
-                    .font(.system(.body, design: .monospaced))
-                    if vm.hasSavedLLMToken {
-                        ClearModelKeyButton(vm: vm)
-                    }
-                }
-                if vm.llmNeedsDeepSeekKey {
-                    HStack {
-                        Text("缺少 DeepSeek 密钥，请在上方填写并保存。").foregroundStyle(.secondary)
-                        Spacer()
-                        Link("管理 API Keys", destination: URL(string: "https://platform.deepseek.com/api_keys")!)
-                    }
-                }
+                ModelKeyField(vm: vm)
+                Text("各服务独立保存密钥。执行任务时，指令和所需截图会发给所选服务。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Speech Recognition") {
@@ -141,10 +181,10 @@ struct SettingsWindowView: View {
                 HStack {
                     if let banner = vm.configBanner {
                         Text(banner)
-                            .foregroundStyle(banner.hasPrefix("Saved") ? .green : .red)
+                            .foregroundStyle((banner == "已保存并应用" || banner.hasPrefix("已清除")) ? .green : .red)
                     }
                     Spacer()
-                    Button(vm.isSavingConfig ? "Applying…" : "Save & Apply") {
+                    Button(vm.isSavingConfig ? "应用中…" : "保存并应用") {
                         vm.applyConfig()
                     }
                     .buttonStyle(.borderedProminent)

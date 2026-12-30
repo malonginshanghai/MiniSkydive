@@ -98,9 +98,8 @@ class UnifiedDualModeLLM:
         self.cfg.base_url = fb_url
         if self.cfg.fallback_model:
             self.cfg.model = self.cfg.fallback_model.strip()
-        if self.cfg.fallback_api_key_value:
-            self.cfg.api_key_value = self.cfg.fallback_api_key_value.strip()
-            self.cfg.api_key_cleared = False
+        self.cfg.api_key_value = self.cfg.fallback_api_key_value.strip()
+        self.cfg.api_key_cleared = not self.cfg.api_key_value
         self._fallback_active = True
         self._dedup_checked = True
         self._dedup_enabled = False
@@ -119,8 +118,8 @@ class UnifiedDualModeLLM:
         if self._dedup_checked:
             return self._dedup_enabled
         self._dedup_checked = True
-        if self._is_deepseek_cloud():
-            # Official DeepSeek API never exposes the image-dedup proxy; skip the extra probe RTT.
+        if self.provider:
+            # Public APIs do not support the optional self-hosted dedup proxy.
             self._dedup_enabled = False
             return False
         try:
@@ -176,8 +175,8 @@ class UnifiedDualModeLLM:
         }
         if key := sanitize_api_token(self.cfg.api_key()):
             headers["Authorization"] = f"Bearer {key}"
-        elif self._is_deepseek_cloud():
-            raise RuntimeError("缺少 DeepSeek API Key。请点悬浮栏的钥匙图标，在 LLM Key 中填写密钥并点击 Save & Apply。")
+        elif self.provider:
+            raise RuntimeError(f"缺少 {self.provider} API Key。请在悬浮栏的钥匙菜单填写并保存。")
         if self._is_opencode_endpoint():
             headers["x-opencode-session"] = safe_sid if safe_sid.startswith("ses_") else f"ses_{safe_sid}"
         return headers
@@ -186,6 +185,22 @@ class UnifiedDualModeLLM:
         base = sanitize_ascii_field(self.cfg.base_url).rstrip("/")
         return f"{base}/chat/completions"
 
+    @property
+    def provider(self) -> str | None:
+        try:
+            host = httpx.URL(self.cfg.base_url.strip()).host
+        except httpx.InvalidURL:
+            return None
+        return {
+            "api.deepseek.com": "DeepSeek",
+            "dashscope.aliyuncs.com": "通义千问",
+            "api.moonshot.cn": "Kimi",
+            "open.bigmodel.cn": "智谱",
+            "api.openai.com": "OpenAI",
+            "generativelanguage.googleapis.com": "Gemini",
+            "api.anthropic.com": "Claude",
+        }.get(host)
+
     def _is_deepseek_cloud(self) -> bool:
         """True for the official DeepSeek API (which ignores `chat_template_kwargs`).
 
@@ -193,15 +208,14 @@ class UnifiedDualModeLLM:
         (`none` disables thinking). Without it the model always thinks first, adding
         1.5-4 s of latency before the very first action token of every fast turn.
         """
-        try:
-            return httpx.URL((self.cfg.base_url or "").strip()).host == "api.deepseek.com"
-        except httpx.InvalidURL:
-            return False
+        return self.provider == "DeepSeek"
 
-    def _check_deepseek_auth(self, response: httpx.Response) -> None:
-        if response.status_code == 401 and self._is_deepseek_cloud():
-            # Never forward an authentication response that may echo the key.
-            raise RuntimeError("DeepSeek 认证失败（401）。请点悬浮栏的钥匙图标，更新 LLM Key 并点击 Save & Apply。")
+    def _check_provider_error(self, response: httpx.Response) -> None:
+        if response.status_code in (401, 403):
+            raise RuntimeError(f"{self.provider or '模型'} 认证失败（{response.status_code}），请检查密钥、地域和模型权限。")
+        if self.provider and response.status_code >= 400 and response.status_code not in (409, 502, 503, 504):
+            hint = {404: "请检查模型和接口地址", 429: "请检查余额或稍后重试"}.get(response.status_code, "请核对模型配置")
+            raise RuntimeError(f"{self.provider} 请求失败（{response.status_code}），{hint}。")
 
     def uses_remote_prefix_cache(self) -> bool:
         """True when the provider keeps its own server-side prompt-prefix cache.
@@ -210,22 +224,40 @@ class UnifiedDualModeLLM:
         automatically on each real request, so the local-KV warm-up `prefill` request only
         bills a full uncached prompt for no latency benefit — token savings skip it there.
         """
-        u = (self.cfg.base_url or "").strip().lower()
-        return (
-            self._is_deepseek_cloud()
-            or self._is_opencode_endpoint()
-            or "api.openai.com" in u
-            or "generativelanguage.googleapis.com" in u
-        )
+        return self.provider is not None or self._is_opencode_endpoint()
 
     def _supports_template_kwargs(self) -> bool:
         d = (self.cfg.dialect or "").strip().lower()
         u = (self.cfg.base_url or "").strip().lower()
-        if d in ("openai", "gemini", "openai_realtime", "gemini_live"):
+        if self.provider or d in ("openai", "gemini", "openai_realtime", "gemini_live"):
             return False
         if "api.openai.com" in u or "generativelanguage.googleapis.com" in u or self._is_opencode_endpoint():
             return False
         return True
+
+    def _adapt(self, payload: dict[str, Any]) -> dict[str, Any]:
+        # Apply after building each request, including short JSON turns.
+        vendor = self.provider
+        if vendor == "OpenAI" and self.cfg.model.startswith("gpt-5"):
+            if "max_tokens" in payload:
+                payload["max_completion_tokens"] = payload.pop("max_tokens")
+            payload.pop("temperature", None)
+            if self.cfg.model.startswith("gpt-5.4"):
+                payload["reasoning_effort"] = "none"
+        elif vendor == "通义千问":
+            payload["enable_thinking"] = False
+        elif vendor == "Kimi" and self.cfg.model == "kimi-k2.6":
+            payload.pop("temperature", None)
+            payload["thinking"] = {"type": "disabled"}
+        elif vendor == "智谱" and self.cfg.model.startswith("glm-4.6v"):
+            payload["thinking"] = {"type": "disabled"}
+        elif vendor == "Gemini" and self.cfg.model == "gemini-3.1-flash-lite":
+            payload["reasoning_effort"] = "minimal"
+            payload.pop("temperature", None)
+        if vendor in ("Claude", "智谱", "Kimi"):
+            payload.pop("stream_options", None)
+            payload.pop("response_format", None)
+        return payload
 
     def build_fast_action_payload(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -244,7 +276,7 @@ class UnifiedDualModeLLM:
             if self.cfg.dialect.lower() == "deepseek":
                 template_kwargs["thinking_mode"] = "chat"
             payload["chat_template_kwargs"] = template_kwargs
-        return payload
+        return self._adapt(payload)
 
     def build_low_reflect_payload(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -267,7 +299,7 @@ class UnifiedDualModeLLM:
             else:
                 payload["reasoning_effort"] = self.cfg.reflect_reasoning_effort
             payload["chat_template_kwargs"] = template_kwargs
-        return payload
+        return self._adapt(payload)
 
     async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
         await self._ensure_dedup_probe()
@@ -283,7 +315,7 @@ class UnifiedDualModeLLM:
             yielded_any = False
             try:
                 async with self._client.stream("POST", self._endpoint(), headers=self._headers(), json=payload) as resp:
-                    self._check_deepseek_auth(resp)
+                    self._check_provider_error(resp)
                     if resp.status_code == 409 and attempt == 0:
                         raw_err = await resp.aread()
                         try:
@@ -297,8 +329,7 @@ class UnifiedDualModeLLM:
                         force_keys = None
                         continue
                     if resp.status_code >= 400:
-                        body = (await resp.aread()).decode("utf-8", errors="replace")[:300]
-                        raise RuntimeError(f"Fast action LLM HTTP {resp.status_code}: {body}")
+                        raise RuntimeError(f"Fast action LLM HTTP {resp.status_code}")
                     self._uploaded_img_keys.update(newly_sent)
                     async for line in resp.aiter_lines():
                         if not line or not line.startswith("data:"):
@@ -353,7 +384,7 @@ class UnifiedDualModeLLM:
                     force_keys = None
                     continue
                 raise
-            self._check_deepseek_auth(resp)
+            self._check_provider_error(resp)
             if resp.status_code == 409 and attempt == 0:
                 try:
                     missing = set(resp.json().get("missing_keys") or [])
@@ -371,7 +402,7 @@ class UnifiedDualModeLLM:
         assert resp is not None
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if resp.status_code >= 400:
-            raise RuntimeError(f"Reflection LLM HTTP {resp.status_code}: {resp.text[:300]}")
+            raise RuntimeError(f"Reflection LLM HTTP {resp.status_code}")
         data = resp.json()
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         self.last_usage = usage
@@ -396,8 +427,8 @@ class UnifiedDualModeLLM:
             rescue_payload.pop("stream_options", None)
             rescue_payload["max_tokens"] = 512
             rescue_payload["response_format"] = {"type": "json_object"}
-            r2 = await self._client.post(self._endpoint(), headers=self._headers(), json=rescue_payload)
-            self._check_deepseek_auth(r2)
+            r2 = await self._client.post(self._endpoint(), headers=self._headers(), json=self._adapt(rescue_payload))
+            self._check_provider_error(r2)
             if r2.status_code < 400:
                 c2 = r2.json().get("choices") or []
                 m2 = c2[0].get("message") if c2 else {}
@@ -415,13 +446,16 @@ class UnifiedDualModeLLM:
         payload = self.build_fast_action_payload(messages)
         payload.pop("stream_options", None)
         payload.update(stream=False, temperature=0, max_tokens=180, response_format={"type": "json_object"})
-        response = await self._client.post(self._endpoint(), headers=self._headers(), json=payload, timeout=3.0)
-        self._check_deepseek_auth(response)
+        response = await self._client.post(self._endpoint(), headers=self._headers(), json=self._adapt(payload), timeout=3.0)
+        self._check_provider_error(response)
         response.raise_for_status()
         doc = response.json()
         choice = doc["choices"][0]
         usage = doc.get("usage") or {}
-        return (choice["message"]["content"] if choice.get("finish_reason") != "length" else "", usage)
+        content = (choice["message"]["content"] or "").strip()
+        if content.startswith("```") and content.endswith("```"):
+            content = content[3:-3].removeprefix("json").strip()
+        return (content if choice.get("finish_reason") != "length" else "", usage)
 
     async def prefill_cache(self, messages: list[dict[str, Any]]) -> float:
         """Warm-up prefill request (max_tokens=1) to populate GPU KV cache after a window rollover.
@@ -432,6 +466,8 @@ class UnifiedDualModeLLM:
         """
         import asyncio
 
+        if self.provider:
+            return 0.0
         await self._ensure_dedup_probe()
         req_msgs = list(messages)
         if not req_msgs or req_msgs[-1].get("role") != "user":
@@ -441,7 +477,7 @@ class UnifiedDualModeLLM:
         async def _send(payload: dict[str, Any]) -> None:
             resp = await self._client.post(self._endpoint(), headers=self._headers(), json=payload)
             if resp.status_code >= 400:
-                raise RuntimeError(f"Prefill HTTP {resp.status_code}: {resp.text[:200]}")
+                raise RuntimeError(f"Prefill HTTP {resp.status_code}")
 
         fast_payload = self.build_fast_action_payload(req_msgs)
         fast_payload["stream"] = False
@@ -461,6 +497,8 @@ class UnifiedDualModeLLM:
 
     async def detect_max_model_len(self) -> int | None:
         """Query OpenAI-compatible `/v1/models` to read deployed server `max_model_len` (best-effort)."""
+        if self.provider:
+            return None
         try:
             url = f"{self.cfg.base_url.rstrip('/')}/models"
             resp = await self._client.get(url, headers=self._headers(), timeout=3.0)

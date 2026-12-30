@@ -293,6 +293,14 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         cfg.llm.fallback_model = v
     if v := (os.environ.get("SKYDIVE_FALLBACK_API_TOKEN") or os.environ.get("SKYDIVE_FALLBACK_API_KEY")):
         cfg.llm.fallback_api_key_value = v
+    # A desktop selection binds the secret to the selected endpoint. In particular
+    # an explicit clear must survive .env.local, generic aliases and restarts.
+    if os.environ.get("DRAGONDIVE_MANAGED_LLM") == "1":
+        cfg.llm.dialect = os.getenv("SKYDIVE_DS_LLM_DIALECT", "openai")
+        token = os.getenv("DRAGONDIVE_MODEL_KEY", "")
+        cfg.llm.api_key_value = "" if token == "-" else sanitize_api_token(token)
+        cfg.llm.api_key_cleared = not cfg.llm.api_key_value
+        cfg.llm.fallback_base_url = cfg.llm.fallback_api_key_value = ""
     if v := (os.environ.get("SKYDIVE_ASR_MODE") or os.environ.get("SKYDIVE_DS_ASR_MODE")):
         cfg.asr.mode = v
     if v := os.environ.get("SKYDIVE_LOCAL_ASR_DIR"):

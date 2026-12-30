@@ -12,7 +12,14 @@ import SwiftUI
 @MainActor
 final class DragonDiveViewModel: ObservableObject {
     private let defaults = UserDefaults.standard
-    private let llmKeyAccount = "vision_llm_api_key"
+    private var llmKeyAccount: String {
+        let scope = ModelPreset.account(url: llmBaseURL, dialect: llmDialect)
+        return defaults.string(forKey: "ms.legacyLLMScope") == scope ? "vision_llm_api_key" : scope
+    }
+    private var activeAccount = ""
+    private var activeHasKey = false
+    @Published private(set) var presetID = "custom"
+    private var editRevision = 0
     private let asrKeyAccount = "remote_asr_api_key"
 
     let brainLauncher = BrainLauncher()
@@ -103,7 +110,7 @@ final class DragonDiveViewModel: ObservableObject {
     @Published var llmDialect: String = "deepseek" // "deepseek" (HTTP VLM) | "openai_realtime" | "gemini_live"
     @Published var llmBaseURL: String = ""
     @Published var llmModel: String = ""
-    @Published var llmTokenInput: String = ""
+    @Published var llmTokenInput: String = "" { didSet { editRevision += 1 } }
     @Published var hasSavedLLMToken: Bool = false
 
     @Published var asrMode: String = "local" // "local" | "http"
@@ -152,11 +159,16 @@ final class DragonDiveViewModel: ObservableObject {
         self.asrMode = defaults.string(forKey: "ms.saved.asrMode") ?? "local"
         self.asrEndpoint = defaults.string(forKey: "ms.saved.asrEndpoint") ?? "https://api.siliconflow.cn/v1/audio/transcriptions"
         self.asrModel = defaults.string(forKey: "ms.saved.asrModel") ?? "FunAudioLLM/SenseVoiceSmall"
-        self.hasSavedLLMToken = KeychainStore.load(account: llmKeyAccount) != nil
         self.hasSavedASRToken = KeychainStore.load(account: asrKeyAccount) != nil
 
         let url = URL(string: savedWS) ?? URL(string: DragonDiveConstants.defaultBrainWSURL)!
         self.session = SkydiveSessionClient(wsURL: url)
+        // Bind the pre-upgrade credential once to its original endpoint.
+        if defaults.string(forKey: "ms.legacyLLMScope") == nil, !llmBaseURL.isEmpty,
+           KeychainStore.load(account: "vision_llm_api_key") != nil {
+            defaults.set(ModelPreset.account(url: llmBaseURL, dialect: llmDialect), forKey: "ms.legacyLLMScope")
+        }
+        refreshSelection()
         self.session.delegate = self
         self.session.micCapture.setPickup(micPickup)
 
@@ -253,6 +265,10 @@ final class DragonDiveViewModel: ObservableObject {
         }
         if let savedURL = defaults.string(forKey: "ms.saved.llmBaseURL"), !savedURL.isEmpty {
             env["SKYDIVE_API_BASE_URL"] = savedURL
+            env["DRAGONDIVE_MANAGED_LLM"] = "1"
+            let scope = ModelPreset.account(url: savedURL, dialect: defaults.string(forKey: "ms.saved.llmDialect") ?? "deepseek")
+            let account = defaults.string(forKey: "ms.legacyLLMScope") == scope ? "vision_llm_api_key" : scope
+            env["DRAGONDIVE_MODEL_KEY"] = KeychainStore.load(account: account) ?? "-"
         }
         if let savedModel = defaults.string(forKey: "ms.saved.llmModel"), !savedModel.isEmpty {
             env["SKYDIVE_MODEL"] = savedModel
@@ -265,12 +281,6 @@ final class DragonDiveViewModel: ObservableObject {
         }
         if let savedASRModel = defaults.string(forKey: "ms.saved.asrModel"), !savedASRModel.isEmpty {
             env["SKYDIVE_ASR_MODEL"] = savedASRModel
-        }
-        if let llmTok = KeychainStore.load(account: llmKeyAccount) {
-            let cleanTok = Self.sanitizeASCIIIdentifier(llmTok)
-            if !cleanTok.isEmpty {
-                env["SKYDIVE_API_TOKEN"] = cleanTok
-            }
         }
         if let asrTok = KeychainStore.load(account: asrKeyAccount) {
             let cleanAsrTok = Self.sanitizeASCIIIdentifier(asrTok)
@@ -305,11 +315,19 @@ final class DragonDiveViewModel: ObservableObject {
 
     func syncConfigFromBackend() async {
         Task { await syncDeviceFromBackend(scanADB: false) }
-        guard let cfg = await SkydiveSessionClient.fetchRuntimeConfig(wsURL: parsedWSURL) else { return }
+        let revision = editRevision
+        guard let cfg = await SkydiveSessionClient.fetchRuntimeConfig(wsURL: parsedWSURL),
+              revision == editRevision, !isSavingConfig, llmTokenInput.isEmpty else { return }
         llmDialect = cfg.llmDialect
         llmBaseURL = cfg.llmBaseURL
         llmModel = cfg.llmModel
-        hasSavedLLMToken = cfg.llmHasToken || (KeychainStore.load(account: llmKeyAccount) != nil)
+        activeAccount = llmKeyAccount
+        activeHasKey = cfg.llmHasToken
+        if llmModel == "your-vision-model" && (!activeHasKey || llmBaseURL == "https://api.example.com/v1") {
+            selectPreset(ModelPreset.deepSeek.id)
+        } else {
+            refreshSelection()
+        }
         virtualCursorEnabled = cfg.virtualCursor
         cursorCount = max(1, min(8, cfg.cursorCount))
         asrMode = cfg.asrMode
@@ -375,57 +393,77 @@ final class DragonDiveViewModel: ObservableObject {
         return String(String.UnicodeScalarView(scalars))
     }
 
-    var llmNeedsDeepSeekKey: Bool {
-        isOfficialDeepSeek && !hasSavedLLMToken && llmTokenInput.isEmpty
+    private func refreshSelection() {
+        presetID = ModelPreset.match(url: llmBaseURL, model: llmModel, dialect: llmDialect)?.id ?? "custom"
+        refreshKey()
     }
 
-    private var isOfficialDeepSeek: Bool {
-        ["https://api.deepseek.com", "https://api.deepseek.com/v1"].contains(
-            llmBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-        )
+    private func refreshKey() {
+        hasSavedLLMToken = (activeAccount == llmKeyAccount && activeHasKey)
+            || (BrainLauncher.isLocalURL(parsedWSURL) && KeychainStore.load(account: llmKeyAccount) != nil)
+    }
+
+    func selectPreset(_ id: String) {
+        guard !isSavingConfig else { return }
+        llmTokenInput = ""
+        configBanner = nil
+        presetID = id
+        if let model = ModelPreset.presets.first(where: { $0.id == id }) {
+            llmDialect = model.dialect
+            llmBaseURL = model.url
+            llmModel = model.model
+        }
+        refreshKey()
+    }
+
+    func customEndpoint(_ url: String, dialect: String) {
+        guard !isSavingConfig else { return }
+        llmTokenInput = ""
+        configBanner = nil
+        llmDialect = dialect
+        llmBaseURL = url
+        refreshKey()
     }
 
     func applyConfig(clearLLMToken: Bool = false, clearASRToken: Bool = false) {
-        llmBaseURL = Self.sanitizeASCIIIdentifier(llmBaseURL)
+        guard !isSavingConfig else { return }
+        let local = BrainLauncher.isLocalURL(parsedWSURL)
+        let account = llmKeyAccount
+        let newLLMTok = Self.sanitizeASCIIIdentifier(llmTokenInput)
+        let newASRTok = Self.sanitizeASCIIIdentifier(asrTokenInput)
+        let saved = local ? KeychainStore.load(account: account) : nil
+        if clearLLMToken && account != activeAccount {
+            KeychainStore.delete(account: account)
+            llmTokenInput = ""
+            refreshKey()
+            configBanner = hasSavedLLMToken ? "清除失败" : "已清除所选模型的密钥"
+            return
+        }
+        let key = newLLMTok.isEmpty ? saved : newLLMTok
+        guard llmTokenInput.isEmpty || !newLLMTok.isEmpty || clearLLMToken else {
+            configBanner = "请检查 API Key 格式"
+            return
+        }
+        if presetID != "custom" && !clearLLMToken && key == nil && !(account == activeAccount && activeHasKey) {
+            configBanner = "请填写所选模型的 API Key"
+            return
+        }
+        let realtime = ["openai_realtime", "gemini_live"].contains(llmDialect)
+        guard llmBaseURL == Self.sanitizeASCIIIdentifier(llmBaseURL),
+              !Self.sanitizeASCIIIdentifier(llmModel).isEmpty,
+              let endpoint = URLComponents(string: llmBaseURL), let host = endpoint.host,
+              endpoint.user == nil, endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil,
+              endpoint.scheme == (realtime ? "wss" : "https") ||
+                (["localhost","127.0.0.1","::1","[::1]"].contains(host) && endpoint.scheme == (realtime ? "ws" : "http"))
+        else { configBanner = "请检查模型名称和安全接口地址"; return }
         llmModel = Self.sanitizeASCIIIdentifier(llmModel)
         asrEndpoint = Self.sanitizeASCIIIdentifier(asrEndpoint)
         asrModel = Self.sanitizeASCIIIdentifier(asrModel)
-        let newLLMTok = Self.sanitizeASCIIIdentifier(llmTokenInput)
-        let newASRTok = Self.sanitizeASCIIIdentifier(asrTokenInput)
-
-        if clearLLMToken {
-            KeychainStore.delete(account: llmKeyAccount)
-            llmTokenInput = ""
-            hasSavedLLMToken = false
-        } else if !newLLMTok.isEmpty {
-            KeychainStore.save(account: llmKeyAccount, secret: newLLMTok)
-            llmTokenInput = ""
-            hasSavedLLMToken = true
-        }
-
-        if clearASRToken {
-            KeychainStore.delete(account: asrKeyAccount)
-            asrTokenInput = ""
-            hasSavedASRToken = false
-        } else if !newASRTok.isEmpty {
-            KeychainStore.save(account: asrKeyAccount, secret: newASRTok)
-            asrTokenInput = ""
-            hasSavedASRToken = true
-        }
-
         isSavingConfig = true
         configBanner = nil
-
-        // A separately launched backend may lack the token saved by the app.
-        // Only re-apply it on an explicit Save to the same official provider.
-        var effectiveLLMTok: String? = clearLLMToken || newLLMTok.isEmpty ? nil : newLLMTok
-        if !clearLLMToken && !clearASRToken && newLLMTok.isEmpty && isOfficialDeepSeek
-            && BrainLauncher.isLocalURL(parsedWSURL)
-            && defaults.string(forKey: "ms.saved.llmBaseURL") == llmBaseURL {
-            effectiveLLMTok = KeychainStore.load(account: llmKeyAccount)
-        }
-        let effectiveASRTok: String? = clearASRToken ? nil : (newASRTok.isEmpty ? nil : newASRTok)
-
+        editRevision += 1
+        let effectiveLLMTok = clearLLMToken ? nil : key
+        let effectiveASRTok: String? = clearASRToken || newASRTok.isEmpty ? nil : newASRTok
         Task {
             let result = await SkydiveSessionClient.postRuntimeConfig(
                 wsURL: parsedWSURL,
@@ -446,6 +484,19 @@ final class DragonDiveViewModel: ObservableObject {
             self.isSavingConfig = false
             switch result {
             case .success(let updated):
+                guard updated.llmBaseURL == self.llmBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                      updated.llmModel == self.llmModel, updated.llmDialect == self.llmDialect else {
+                    self.configBanner = "服务端配置不一致，请重新打开设置"
+                    return
+                }
+                if clearLLMToken { KeychainStore.delete(account: account) }
+                else if !newLLMTok.isEmpty { KeychainStore.save(account: account, secret: newLLMTok) }
+                if clearASRToken { KeychainStore.delete(account: asrKeyAccount) }
+                else if !newASRTok.isEmpty { KeychainStore.save(account: asrKeyAccount, secret: newASRTok) }
+                self.activeAccount = account
+                self.activeHasKey = updated.llmHasToken
+                self.llmTokenInput = ""
+                self.asrTokenInput = ""
                 self.llmDialect = updated.llmDialect
                 self.llmBaseURL = updated.llmBaseURL
                 self.llmModel = updated.llmModel
@@ -462,9 +513,15 @@ final class DragonDiveViewModel: ObservableObject {
                 self.defaults.set(updated.asrMode, forKey: "ms.saved.asrMode")
                 self.defaults.set(updated.asrEndpoint, forKey: "ms.saved.asrEndpoint")
                 self.defaults.set(updated.asrModel, forKey: "ms.saved.asrModel")
-                self.configBanner = self.llmNeedsDeepSeekKey ? "请填写 DeepSeek API Key" : "Saved & applied"
+                self.refreshSelection()
+                let persisted = KeychainStore.load(account: account)
+                if (clearLLMToken && persisted != nil) || (!clearLLMToken && !newLLMTok.isEmpty && persisted != newLLMTok) {
+                    self.configBanner = "已应用，本机密钥保存失败"
+                } else {
+                    self.configBanner = clearLLMToken ? "已清除当前模型的密钥" : "已保存并应用"
+                }
             case .failure(let err):
-                self.configBanner = "Save failed: \(err.localizedDescription)"
+                self.configBanner = "保存失败，\(err.localizedDescription)"
             }
         }
     }

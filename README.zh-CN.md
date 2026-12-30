@@ -23,6 +23,10 @@
   </p>
 </div>
 
+## DragonDive · macOS 模型选择
+
+在悬浮栏点钥匙，选择国内或国际模型，填入对应的 API Key 并保存。接口地址和模型 ID 自动填写，密钥按服务独立保存。[下载当前主分支源码](https://github.com/malonginshanghai/MiniSkydive/archive/refs/heads/main.zip) · [模型清单与配置说明](docs/model-setup.md)
+
 ## 本分支 · DragonDive R3
 
 **[下载 DragonDive R3 正式版本](https://github.com/malonginshanghai/MiniSkydive/releases/tag/fork-v0.2.0-r3)** | [中文快速安装](docs/fork-quickstart.zh-CN.md) | [English guide](docs/fork-quickstart.md) | [版本说明](docs/fork-release-notes.md)
@@ -156,7 +160,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
     "dialect": "deepseek",
     "url": "https://api.example.com/v1",
     "model": "your-vision-model",
-    "token": "sk-your-vision-llm-api-key",
+    "token": "REPLACE_WITH_VISION_API_KEY",
     "virtual_cursor": true,
     "asr": { "mode": "local" }
   }'
@@ -168,7 +172,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
     "dialect": "openai_realtime",
     "url": "wss://api.openai.com/v1/realtime",
     "model": "gpt-4o-realtime-preview",
-    "token": "sk-your-openai-api-key",
+    "token": "REPLACE_WITH_OPENAI_API_KEY",
     "virtual_cursor": true
   }'
 ```

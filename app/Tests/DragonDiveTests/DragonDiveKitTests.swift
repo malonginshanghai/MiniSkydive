@@ -373,3 +373,29 @@ func checkLocalField() {
     #expect(QuartzActionExecutor.replacedText("abc", range: CFRange(location: -1, length: 3), text: "x") == nil)
     #expect(QuartzActionExecutor.replacedText("abc", range: CFRange(location: 1, length: 4), text: "x") == nil)
 }
+
+@Suite("Cloud model selection")
+struct ModelPresetTests {
+    @Test("Each preset maps back to its selection and a distinct credential")
+    func mapping() {
+        let models = ModelPreset.presets
+        #expect(models.filter { $0.domestic }.count == 4)
+        #expect(models.filter { !$0.domestic }.count == 3)
+        #expect(Set(models.map { ModelPreset.account(url: $0.url, dialect: $0.dialect) }).count == models.count)
+        for item in models {
+            #expect(item.url.hasPrefix("https://"))
+            #expect(ModelPreset.match(url: item.url + "/", model: item.model, dialect: item.dialect) == item)
+            #expect(ModelPreset.match(url: item.url, model: "custom", dialect: item.dialect) == nil)
+        }
+    }
+
+    @Test("Legacy DeepSeek alias stays scoped to its own official API")
+    func isolation() {
+        let key = ModelPreset.account(url: "https://api.deepseek.com", dialect: "deepseek")
+        #expect(ModelPreset.account(url: "https://api.deepseek.com/v1/", dialect: "deepseek") == key)
+        for url in ["https://api.deepseek.com.example.org", "http://api.deepseek.com", "https://api.deepseek.com/other"] {
+            #expect(ModelPreset.account(url: url, dialect: "deepseek") != key)
+        }
+        #expect(ModelPreset.account(url: "https://api.deepseek.com", dialect: "gemini_live") != key)
+    }
+}

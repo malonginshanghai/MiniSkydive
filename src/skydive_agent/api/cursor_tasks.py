@@ -37,7 +37,7 @@ def progress(event: EngineEvent) -> dict[str, Any]:
         stage = {"uncertain_delivery": "检查操作是否已送达，防止重复执行",
                  "objective_mismatch": "目标不符，正在核对控件",
                  "native_query": "读取本机状态",
-                 "await_model": "等待 DeepSeek 规划下一步",
+                 "await_model": "等待模型规划下一步",
                  "live_change": "画面有变化，正在检查目标",
                  "replan": "暂停操作，重新截图并检查前几步",
                  "target_label_mismatch": "控件名称或状态不符，重新定位",

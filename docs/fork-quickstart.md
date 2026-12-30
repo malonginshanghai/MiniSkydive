@@ -40,9 +40,9 @@ Prerequisites: Git, Xcode Command Line Tools, Python 3.11+ (or uv), Internet for
 xcode-select --install   # only if Command Line Tools is missing
 git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
-git switch --detach fork-v0.2.0-r3
+git switch main
 ./install.sh
-cp .env.example .env.local   # first setup only; don't overwrite an existing configuration
+
 ./start_app.sh
 ```
 
@@ -61,7 +61,7 @@ Native installers from the original project are available at [upstream releases]
 
 ## 4. Configure and check
 
-In Settings → API & Model (or the floating-bar gear on other desktop systems) choose the protocol and your authorized endpoint, model and API token. HTTP VLM models must accept images; OpenAI Realtime and Gemini Live have separate WebSocket settings. API services and models may cost money; local ASR does not replace the model API.
+On macOS, open the key menu, choose a [model preset](model-setup.md), enter your provider API key and save. Use Custom for other endpoints. Usage may incur charges.
 
 For file-based configuration, edit the private, git-ignored `.env.local` with the provider's URL, model and token. Never commit or share API keys. Mandarin ASR defaults to `[asr] language = "zh"`; choose an appropriate supported language for English use. Configure `[agent] cursor_count = 1..8`, `cursor_scheduler = "round_robin"` and `[context] max_history_images = 2` in `config.toml`. To use a SOCKS proxy, the release includes HTTPX's SOCKS extra. No proxy or API changes are required for the offline demo.
 

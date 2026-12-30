@@ -2,6 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Explicit shell overrides take precedence over a saved desktop selection.
+llm_override=0
+if [[ -n "${SKYDIVE_API_BASE_URL:-}${SKYDIVE_DS_LLM_BASE_URL:-}${SKYDIVE_MODEL:-}${SKYDIVE_API_TOKEN:-}${SKYDIVE_LLM_API_KEY:-}${SKYDIVE_DS_LLM_API_KEY:-}" ]]; then
+  llm_override=1
+fi
 if [ -f "$ROOT/.env.local" ]; then
   # Optional user-local overrides (SKYDIVE_DS_LLM_BASE_URL, SKYDIVE_DS_LLM_MODEL,
   # SKYDIVE_DS_LLM_API_KEY, SKYDIVE_DS_ASR_ENDPOINT, REMOTE_SSH_TARGET, etc.)
@@ -132,21 +137,18 @@ MODE="${1:-app}"
 case "$MODE" in
   app)
     ensure_installed
-    ensure_remote_tunnel
-    check_services
     if [ ! -d "$APP" ]; then
       echo "[..] Building DragonDive.app..."
       "$ROOT/app/scripts/bundle.sh"
     fi
-    # For the stock DeepSeek setup the native launcher passes its saved API
-    # key to the Python child. Pre-starting an unauthenticated server here
-    # would make the app skip that step. Preserve explicit script overrides.
+    # Let the app pass the selected provider's credential to its own runtime.
     saved_url="$(defaults read ai.dragondive.app ms.saved.llmBaseURL 2>/dev/null || true)"
-    if [[ "${LLM_URL%/}" == "https://api.deepseek.com" || "${LLM_URL%/}" == "https://api.deepseek.com/v1" ]] &&
-       [[ "${saved_url%/}" == "${LLM_URL%/}" && "$PORT_BRAIN" == 8790 && "$CONFIG_FILE" == "$ROOT/config.toml" ]] &&
-       [[ -z "${SKYDIVE_API_TOKEN:-}${SKYDIVE_LLM_API_KEY:-}${SKYDIVE_DS_LLM_API_KEY:-}" ]]; then
-      echo "[OK] DragonDive will start the local runtime with its saved DeepSeek settings."
+    if [[ "$llm_override" == 0 && "$PORT_BRAIN" == 8790 && "$CONFIG_FILE" == "$ROOT/config.toml" &&
+          ( -n "$saved_url" || "${SKYDIVE_MODEL:-}" == "your-vision-model" || ! -f "$ROOT/.env.local" ) ]]; then
+      echo "[OK] DragonDive will start the runtime using its model settings."
     else
+      ensure_remote_tunnel
+      check_services
       ensure_brain
     fi
     pkill -x DragonDive 2>/dev/null || true

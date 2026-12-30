@@ -281,7 +281,7 @@ struct FloatingCompanionView: View {
                 ) {
                     drawer = (drawer == .ink) ? .none : .ink
                 }
-                barIconButton("key.horizontal", active: drawer == .api, help: "API URL, Model & Token") {
+                barIconButton("key.horizontal", active: drawer == .api, help: "选择模型与配置密钥") {
                     drawer = (drawer == .api) ? .none : .api
                     if drawer == .api {
                         Task { await vm.syncConfigFromBackend() }
@@ -551,14 +551,14 @@ struct FloatingCompanionView: View {
     private var apiDrawerCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("OPEN API CONFIGURATION")
+                Text("模型与密钥")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(MSDesign.indigo)
                 Spacer()
                 if let banner = vm.configBanner {
                     Text(banner)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(banner.hasPrefix("Saved") ? MSDesign.emerald : MSDesign.rose)
+                        .foregroundStyle((banner == "已保存并应用" || banner.hasPrefix("已清除")) ? MSDesign.emerald : MSDesign.rose)
                 }
                 Button { drawer = .none } label: {
                     Image(systemName: "xmark")
@@ -569,37 +569,13 @@ struct FloatingCompanionView: View {
                 .padding(.leading, 4)
             }
 
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                GridRow {
-                    Text("LLM URL").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    TextField("https://api.example.com/v1", text: $vm.llmBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.5, design: .monospaced))
-                }
-                GridRow {
-                    Text("Model").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    TextField("your-vision-model", text: $vm.llmModel)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.5, design: .monospaced))
-                }
-                GridRow {
-                    Text("LLM Key").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        SecureField(vm.hasSavedLLMToken ? "Saved (enter to replace)" : "sk-...", text: $vm.llmTokenInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11.5, design: .monospaced))
-                        if vm.hasSavedLLMToken {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(MSDesign.emerald)
-                            ClearModelKeyButton(vm: vm)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                }
+            ModelPicker(vm: vm).controlSize(.small)
+            if vm.presetID == "custom" {
+                CustomModelFields(vm: vm).controlSize(.small)
             }
+            ModelKeyField(vm: vm).controlSize(.small)
+            Text("各服务独立保存密钥。任务所需的指令和截图会发给所选服务。")
+                .font(.caption).foregroundStyle(.secondary)
 
             Divider().opacity(0.35)
 
@@ -665,7 +641,7 @@ struct FloatingCompanionView: View {
                 Button("All Settings...") { drawer = .none; openSettings() }
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).buttonStyle(.plain)
                 Spacer()
-                Button(vm.isSavingConfig ? "Applying…" : "Save & Apply") {
+                Button(vm.isSavingConfig ? "应用中…" : "保存并应用") {
                     vm.applyConfig()
                 }
                 .buttonStyle(MSPrimaryButtonStyle())

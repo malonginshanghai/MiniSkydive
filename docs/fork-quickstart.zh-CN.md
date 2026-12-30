@@ -40,9 +40,9 @@
 xcode-select --install   # 如果尚未安装命令行工具
 git clone https://github.com/malonginshanghai/MiniSkydive.git
 cd MiniSkydive
-git switch --detach fork-v0.2.0-r3
+git switch main
 ./install.sh
-cp .env.example .env.local   # 首次配置；不要覆盖已有配置
+
 ./start_app.sh
 ```
 
@@ -61,7 +61,7 @@ cp .env.example .env.local   # 首次配置；不要覆盖已有配置
 
 ## 4. 配置和验证
 
-打开设置中的 API & Model（或悬浮栏齿轮），选协议，再填写自己有权限使用的 API 地址、模型及 Token。HTTP VLM 模型需要支持图片输入；OpenAI Realtime、Gemini Live 使用独立的 WebSocket 协议。模型服务可能收费，本地 ASR 免费识别语音不代表整个模型 API 免费。
+在 macOS 悬浮栏点钥匙，选择[预设模型](model-setup.md)，输入该服务的 API Key，点“保存并应用”。其他接口可选“自定义接口”。模型调用可能产生费用。
 
 也可配置本地 `.env.local`（已加入 gitignore），绝不提交或公开 API Key。普通话 ASR 默认 `[asr] language = "zh"`，英文使用时选择相应支持语言；在 `config.toml` 设置 `[agent] cursor_count = 1..8`、`cursor_scheduler = "round_robin"` 与 `[context] max_history_images = 2`。使用 SOCKS 代理时，本版本已补齐 HTTPX 可选依赖。离线演示无需配置任何 API 或代理。
 

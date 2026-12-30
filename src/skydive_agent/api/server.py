@@ -291,6 +291,17 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             llm_in["base_url"] = llm_in["url"]
         if "api_key" not in llm_in and isinstance(llm_in.get("token"), str):
             llm_in["api_key"] = llm_in["token"]
+        if any(not isinstance(llm_in[k], str) for k in ("api_key", "base_url", "dialect", "model") if k in llm_in):
+            return JSONResponse({"error": "无效的模型配置"}, status_code=400)
+        new_url = _clean_ascii_field(llm_in.get("base_url") or rt.cfg.llm.base_url).rstrip("/")
+        new_dialect = llm_in.get("dialect", "").strip() or rt.cfg.llm.dialect
+        switched = new_url != rt.cfg.llm.base_url.rstrip("/") or new_dialect != rt.cfg.llm.dialect
+        changed = switched or llm_in.get("model", rt.cfg.llm.model) != rt.cfg.llm.model
+        if changed and (any(not r.is_idle for r in _all_runtimes()) or
+                        any(sess.cursor_tasks.jobs for sess in sessions._app_sessions.values())):
+            return JSONResponse({"error": "任务进行中，请结束后切换模型。"}, status_code=409)
+        if switched:
+            llm_in.setdefault("api_key", "")
         for src_k, dst_k in (
             ("asr_mode", "mode"),
             ("asr_url", "endpoint"),
@@ -344,6 +355,11 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
                     r.cfg.agent.jpeg_quality = max(30, min(95, int(cap_in["jpeg_quality"])))
                 except (TypeError, ValueError):
                     pass
+            if changed:
+                r._server_len_checked = False
+                r.cfg.llm.fallback_base_url = r.cfg.llm.fallback_api_key_value = ""
+                if hasattr(r.llm, "_fallback_active"):
+                    r.llm._fallback_active = False
             if isinstance(llm_in.get("dialect"), str) and llm_in["dialect"].strip():
                 r.cfg.llm.dialect = llm_in["dialect"].strip()
             if isinstance(llm_in.get("base_url"), str) and _clean_ascii_field(llm_in["base_url"]):
